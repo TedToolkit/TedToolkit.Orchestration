@@ -9,7 +9,7 @@ permissions:
 jobs:
   run-build-project:
     if: github.ref != 'refs/heads/main'
-    uses: TedToolkit/TedToolkit/.github/workflows/build.yml@b45c29c681eecdec42d23c3324e474a78f1902d9
+    uses: TedToolkit/TedToolkit/.github/workflows/build.yml@d6bb5f60256d6f922b0d0a2a398e6022242e34ae
 
   publish:
     if: github.ref == 'refs/heads/main'
@@ -18,9 +18,10 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: TedToolkit/TedToolkit/.github/actions/publish-nuget@b45c29c681eecdec42d23c3324e474a78f1902d9
+      - uses: TedToolkit/TedToolkit/.github/actions/publish-nuget@d6bb5f60256d6f922b0d0a2a398e6022242e34ae
         with:
           nuget-user: ArchiTed
+          vars: ${{ toJSON(vars) }}
 
   release-pr:
     needs: run-build-project
@@ -30,4 +31,4 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: TedToolkit/TedToolkit/.github/actions/maintain-release-pr@b45c29c681eecdec42d23c3324e474a78f1902d9
+      - uses: TedToolkit/TedToolkit/.github/actions/maintain-release-pr@d6bb5f60256d6f922b0d0a2a398e6022242e34ae
