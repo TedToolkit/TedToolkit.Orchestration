@@ -284,4 +284,4 @@ Read the benchmark-specific READMEs before collecting measurements:
 
 ## License
 
-Licensed under LGPL-3.0-only. See [COPYING.LESSER](COPYING.LESSER) and [COPYING](COPYING).
+Licensed under the [MIT License](LICENSE).
