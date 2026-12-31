@@ -1,10 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="../../externals/TedToolkit/props/NugetPackage.props" />
-  <Import Project="../../externals/TedToolkit/props/AlmostAllFrameworks.props" />
+  <Import Project="NugetPackage.props" Sdk="TedToolkit.Build.Sdk" />
+  <Import Project="AlmostAllFrameworks.props" Sdk="TedToolkit.Build.Sdk" />
+  <PropertyGroup>
+    <TargetFrameworks>$(TargetFrameworks);net11.0</TargetFrameworks>
+  </PropertyGroup>
   <PropertyGroup>
     <IsTrimmable Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net6.0'))">true</IsTrimmable>
-    <Description>Compile-time state machine orchestration library.</Description>
-    <PackageLicenseExpression>LGPL-3.0-only</PackageLicenseExpression>
+    <Description>Compile-time enum state machine source generator for .NET with typed transitions, guards, lifecycle callbacks, and transition notifications.</Description>
+    <PackageTags>orchestration;state-machine;fsm;enum;source-generator;roslyn</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">true</IsAotCompatible>
   </PropertyGroup>
   <ItemGroup>
