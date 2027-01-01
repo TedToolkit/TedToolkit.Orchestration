@@ -75,6 +75,20 @@ public sealed partial class StateMachineGenerator
                 .AddStatement(false.ToLiteral().Return);
         }
 
+        private Method GetDestination()
+        {
+            var trigger = Name("trigger");
+            var source = Name("source");
+            var lookup = Name("TryGetDestination").Invoke(source, trigger)
+                .AddArgument(new Argument(new VariableExpression(DataType.Var, "destination")).Out);
+            return Method("GetDestination", ReturnType(_state)).Public.Static
+                .AddParameter(Parameter(_state, "source"))
+                .AddParameter(Parameter(_command!, "trigger"))
+                .AddStatement(lookup.If.AddStatement(Name("destination").Return))
+                .AddStatement(Runtime("TriggerRejectedException").New.AddArguments(
+                    trigger.Sub("ToString").Invoke(), source, Runtime("TriggerRejection").Type.Sub("NotPermitted")).Throw);
+        }
+
         private Method Fire()
         {
             var trigger = Name("trigger");

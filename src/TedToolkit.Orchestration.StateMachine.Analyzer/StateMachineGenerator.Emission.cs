@@ -83,7 +83,7 @@ public sealed partial class StateMachineGenerator
             if (model.GenerateValidation)
             {
                 declaration.AddMember(CanTransition()).AddMember(EnsureTransition());
-                if (_command is not null) declaration.AddMember(TryGetDestination());
+                if (_command is not null) declaration.AddMember(TryGetDestination()).AddMember(GetDestination());
             }
             if (_command is not null)
             {
@@ -120,10 +120,12 @@ public sealed partial class StateMachineGenerator
                 var key = _command is null ? MethodName(trigger.Method) : CommandValue(trigger);
                 foreach (var route in trigger.Routes)
                 {
-                    routes.AddElement(routeType.New.AddArguments(
+                    var item = routeType.New.AddArguments(
                         StateValue(route.Source), key, StateValue(route.Target),
                         route.Guard is null ? SimpleNameExpression.Null : MethodName(route.Guard.Method),
-                        route.IsFallback.ToLiteral()));
+                        route.IsFallback.ToLiteral());
+                    if (route.When is not null) item.AddVariable("When", CaseValue(trigger, route));
+                    routes.AddElement(item);
                 }
             }
 
@@ -169,6 +171,9 @@ public sealed partial class StateMachineGenerator
                         result.Sub("Source"), result.Sub("Rejection").SuppressNullableWarning().Sub("Value")).Throw));
         }
 
+        private static IExpression CaseValue(TriggerModel trigger, RouteModel route) =>
+            SymbolType(trigger.Method.Parameters[0].Type).Type.Sub(Name(route.When!));
+
         private Method Dispatch(TriggerModel trigger, bool query)
         {
             var result = query ? DataType.Bool : _result;
@@ -191,15 +196,13 @@ public sealed partial class StateMachineGenerator
             {
                 var section = new SwitchSection().AddLabel(new SwitchLabel(StateValue(group.Key)));
                 var candidates = group.Where(route => !route.IsFallback).ToArray();
-                if (candidates.Length == 1 && candidates[0].Guard is null)
-                {
-                    if (query) section.AddStatement(true.ToLiteral().Return);
-                    else Transition(section, candidates[0]);
-                }
-                else
-                {
-                    GuardedRoutes(section, trigger, candidates, group.SingleOrDefault(route => route.IsFallback), query);
-                }
+                var fallback = group.SingleOrDefault(route => route.IsFallback);
+                if (candidates[0].When is not null)
+                    EnumRoutes(section, trigger, candidates, fallback, query);
+                else if (candidates[0].Guard is not null)
+                    GuardedRoutes(section, trigger, candidates, fallback, query);
+                else if (query) section.AddStatement(true.ToLiteral().Return);
+                else Transition(section, candidates[0]);
                 dispatch.AddSection(section);
             }
 
@@ -210,6 +213,29 @@ public sealed partial class StateMachineGenerator
 
         private ReturnStatement Rejected(string reason) =>
             _result.Type.Sub("Rejected").Invoke(Name("__source"), Runtime("TriggerRejection").Type.Sub(reason)).Return;
+
+        private void EnumRoutes(SwitchSection section, TriggerModel trigger, RouteModel[] candidates,
+            RouteModel? fallback, bool query)
+        {
+            if (query && fallback is not null)
+            {
+                section.AddStatement(true.ToLiteral().Return);
+                return;
+            }
+
+            var cases = new SwitchStatement(Name(trigger.Method.Parameters[0].Name));
+            foreach (var route in candidates)
+            {
+                var branch = new SwitchSection().AddLabel(new SwitchLabel(CaseValue(trigger, route)));
+                if (query) branch.AddStatement(true.ToLiteral().Return);
+                else Transition(branch, route);
+                cases.AddSection(branch);
+            }
+            section.AddStatement(cases);
+            if (query) section.AddStatement(false.ToLiteral().Return);
+            else if (fallback is null) section.AddStatement(Rejected("GuardRejected"));
+            else Transition(section, fallback);
+        }
 
         private void GuardedRoutes(SwitchSection section, TriggerModel trigger, RouteModel[] candidates,
             RouteModel? fallback, bool query)

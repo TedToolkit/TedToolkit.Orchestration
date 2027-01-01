@@ -20,7 +20,9 @@ When `GenerateTransitionMetadata` is enabled on the machine attribute, the gener
 
 A typed machine binds each parameterless trigger to an enum constant with the same name after removing a trailing `Async`. The generator rejects missing mappings and duplicate mapped values. Unmapped commands are rejected at runtime so multiple machines can use different subsets of one enum. Enum dispatch calls the existing trigger companions and uses asynchronous methods if any trigger is asynchronous. Typed metadata carries the bound enum value.
 
-Static validation uses generated comparisons over the same routes. `GenerateTransitionValidation` enables `CanTransition` and `EnsureTransition`, plus `TryGetDestination` for typed machines. The generator rejects guards, fallback routes and lifecycle hooks in this mode. Static checks consider direct edges only, never mutate state and publish no events. They work independently of metadata generation.
+Static validation uses generated comparisons over the same routes. `GenerateTransitionValidation` enables `CanTransition` and `EnsureTransition`, plus `TryGetDestination` and its strict wrapper `GetDestination` for typed machines. The generator rejects guards, enum conditions, fallback routes and lifecycle hooks in this mode. Static checks consider direct edges only, never mutate state and publish no events. They work independently of metadata generation.
+
+`TransitionWhen` binds an enum parameter to named constants and emits a switch in the source branch. Aliases of a value map to the same case. Duplicate values or mixing enum cases with method guards or unconditional candidates on the same source fail compilation. The optional metadata exposes the matched constant in `When` while keeping the existing five positional fields.
 
 A static partial class with `[TransitionGraph<TState>]` and class-level `TransitionTo` declarations shares the route reader and static validation emitter. It has no runtime base, constructors or trigger methods. Duplicate edges are invalid. Optional metadata exposes only `TransitionEdge<TState>` pairs.
 

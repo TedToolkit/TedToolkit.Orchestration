@@ -35,7 +35,7 @@ public sealed class StateMachineAttribute<TState, TTrigger> : Attribute
     /// <summary>Generate a read-only list of routes with typed trigger values.</summary>
     public bool GenerateTransitionMetadata { get; set; }
 
-    /// <summary>Generate CanTransition, EnsureTransition and TryGetDestination for unconditional routes without handlers.</summary>
+    /// <summary>Generate CanTransition, EnsureTransition, GetDestination and TryGetDestination for unconditional routes without handlers.</summary>
     public bool GenerateTransitionValidation { get; set; }
 
     /// <summary>Require an explicit initial state when constructing the machine.</summary>
