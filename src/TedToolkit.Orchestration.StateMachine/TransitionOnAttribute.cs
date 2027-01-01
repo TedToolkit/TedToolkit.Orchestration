@@ -1,6 +1,7 @@
 namespace TedToolkit.Orchestration.StateMachine;
 
 /// <summary>Declares a command and its destination for one or more sources on a typed static graph.</summary>
+/// <remarks>Use separate declarations when the same command selects different targets from different sources.</remarks>
 /// <param name="trigger">A named command.</param>
 /// <param name="targetState">The destination selected by the command.</param>
 /// <param name="sourceStates">One or more permitted sources.</param>

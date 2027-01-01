@@ -20,6 +20,12 @@ public sealed partial class StateMachineGenerator
         private readonly DataType _state = SymbolType(model.StateType);
         private readonly DataType _result = Runtime("TriggerResult").Generic(SymbolType(model.StateType));
 
+        private static DescriptionSummary Summary(string text) => new(new DescriptionText(text));
+
+        private static DescriptionSummary DispatchSummary(bool query) => Summary(query
+            ? "Checks the current state and guards without changing state or running lifecycle handlers."
+            : "Attempts the transition and reports expected rejection. Exceptions from callbacks still propagate.");
+
         private static DataType Runtime(string name) =>
             new("global::TedToolkit.Orchestration.StateMachine".ToSimpleName().Sub(name));
 
@@ -138,8 +144,7 @@ public sealed partial class StateMachineGenerator
 
             return Property(DataType.FromType(typeof(IReadOnlyList<>)).Generic(routeType), "Transitions")
                 .Public.Static
-                .AddRootDescription(new DescriptionSummary(
-                    new DescriptionText("Gets all declared routes without executing a transition.")))
+                .AddRootDescription(Summary("Lists declared routes without evaluating guards or changing state."))
                 .AddAccessor(new Accessor(AccessorType.GET))
                 .AddDefault(DataType.FromType(typeof(Array)).Type.Sub("AsReadOnly").Generic(routeType).Invoke(routes));
         }
@@ -185,7 +190,8 @@ public sealed partial class StateMachineGenerator
         {
             var result = query ? DataType.Bool : _result;
             var method = TriggerMethod(trigger, query ? trigger.CanName : trigger.TryName,
-                trigger.IsAsync ? DataType.ValueTaskOf(result) : result, partial: false);
+                trigger.IsAsync ? DataType.ValueTaskOf(result) : result, partial: false)
+                .AddRootDescription(DispatchSummary(query));
             if (!query)
                 method.AddStatement(Name("IsConsumerCallbackActive").If.AddStatement(
                     Runtime("ReentrantTriggerException").New.AddArguments(MethodName(trigger.Method), Name("State")).Throw));

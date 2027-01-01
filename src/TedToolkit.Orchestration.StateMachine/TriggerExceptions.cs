@@ -1,6 +1,6 @@
 namespace TedToolkit.Orchestration.StateMachine;
 
-/// <summary>Thrown by a strict generated trigger when its expected transition is rejected.</summary>
+/// <summary>Thrown when a strict trigger is rejected or GetDestination cannot resolve a command for the source state.</summary>
 public sealed class TriggerRejectedException : InvalidOperationException
 {
     /// <summary>Creates a trigger rejection exception.</summary>
@@ -12,7 +12,7 @@ public sealed class TriggerRejectedException : InvalidOperationException
         Rejection = rejection;
     }
 
-    /// <summary>Gets the trigger method name.</summary>
+    /// <summary>Gets the trigger method name or the command text used for dispatch or lookup.</summary>
     public string Trigger { get; }
 
     /// <summary>Gets the state in which the trigger was rejected.</summary>
@@ -33,7 +33,7 @@ public sealed class AmbiguousTransitionException : InvalidOperationException
         State = state;
     }
 
-    /// <summary>Gets the trigger method name.</summary>
+    /// <summary>Gets the name of the trigger whose guards matched multiple routes.</summary>
     public string Trigger { get; }
 
     /// <summary>Gets the source state.</summary>

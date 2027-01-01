@@ -1,6 +1,6 @@
 # TedToolkit.Orchestration
 
-Strongly typed, compile-time orchestration for .NET. The repository contains two independent libraries: **Pipeline** generates execution code for a static dependency graph, while **StateMachine** generates enum-state routing, guards, lifecycle callbacks, and transition notifications.
+Declare the dependencies between steps or the allowed transitions between states in C#. The compiler validates the declarations and generates direct calls and comparisons. Your application supplies the inputs, owns the state and decides when to run the work.
 
 [![Build](https://github.com/TedToolkit/TedToolkit.Orchestration/actions/workflows/build.yml/badge.svg?branch=development)](https://github.com/TedToolkit/TedToolkit.Orchestration/actions/workflows/build.yml)
 
@@ -12,28 +12,18 @@ Both packages target .NET Standard 2.0, .NET Standard 2.1, .NET Framework 4.7.2 
 
 | Package | Use it when | Main result |
 | --- | --- | --- |
-| `TedToolkit.Orchestration.Pipeline` | A fixed in-process operation has typed steps, dependencies, independent branches, retries, timeouts, cancellation, or DI inputs | A generated executor with typed parameters and results |
-| `TedToolkit.Orchestration.StateMachine` | An enum-backed model has statically known triggers, guarded routes, entry/exit behavior, and observable transitions | A generated machine with strict, `Try...Async`, and `Can...Async` trigger APIs |
+| `TedToolkit.Orchestration.Pipeline` | Steps consume typed results or wait for other steps to finish | `Execute` or `ExecuteAsync` with typed inputs, optional retry and cooperative timeout |
+| `TedToolkit.Orchestration.StateMachine` | You need to check a proposed state change or look up the destination of a command | A static graph with direct queries and optional route metadata |
+| `TedToolkit.Orchestration.StateMachine` | You need to change state, evaluate guards, run callbacks or observe transitions | An executable machine with synchronous or asynchronous triggers |
 
-Start with the [Pipeline playground](playground/TedToolkit.Orchestration.Pipeline.Playground/Program.cs) or [StateMachine playground](playground/TedToolkit.Orchestration.StateMachine.Playground/Program.cs) when you want a complete runnable example.
+## What the compiler does
 
-## Why this library exists
+- **Pipeline** checks data types and dependencies, then generates the order of calls and awaits. Passing a result to another step connects the two automatically. Use `DependsOn` when only the order matters.
+- **StateMachine** checks enum values and route conflicts, then generates comparisons for each source state. A static graph answers questions without changing state. An executable machine also runs the guards and callbacks that depend on live inputs.
 
-Small orchestration code often begins as a few method calls and gradually accumulates dependency plumbing, task coordination, cancellation rules, retry loops, guard selection, lifecycle ordering, and result transport. Handwritten code can remain the fastest and simplest answer, but maintaining those semantics repeatedly is expensive and error-prone.
+Both packages target static, in-process work. Your code owns service lifetimes, synchronization, persistence and external side effects. Read the [product intent](docs/product/README.md) and [design principles](docs/principles/README.md) for the boundaries.
 
-General-purpose workflow and state-machine libraries solve broader problems through runtime models. That flexibility is valuable when graphs must be assembled dynamically, workflows must survive a process, messages need backpressure, or state topology changes at runtime. It is unnecessary overhead when the topology is already known to the compiler.
-
-TedToolkit.Orchestration occupies the middle ground:
-
-- declarations remain ordinary C# and are validated during compilation;
-- generated control flow uses direct typed calls rather than runtime graph traversal or reflection-based activation;
-- unsupported or ambiguous declarations fail with actionable diagnostics instead of falling back to a different runtime meaning;
-- generated code keeps dependencies, cancellation, retry, lifecycle, and ownership rules inspectable;
-- consumers pay for enabled behavior rather than a universal runtime engine.
-
-The goal is not to replace every workflow or state-machine library. It is to make **static, in-process orchestration** safer and less repetitive without hiding its runtime cost.
-
-See the approved [product intent](docs/product/README.md), [Pipeline design principles](docs/principles/README.md), [Pipeline architecture](docs/architecture/pipeline-system.md), and [StateMachine architecture](docs/architecture/state-machine-system.md).
+Run the [Pipeline playground](playground/TedToolkit.Orchestration.Pipeline.Playground/Program.cs) or the [StateMachine playground](playground/TedToolkit.Orchestration.StateMachine.Playground/Program.cs) for complete examples.
 
 ## Why not use something else?
 
@@ -52,10 +42,17 @@ The benchmark adapters compare only matched micro-workloads. They do not erase d
 
 ## Quick start: Pipeline
 
-Add `TedToolkit.Orchestration.Pipeline` from the feed that contains your build. The package supports the framework matrix above and brings its analyzer with it. Add `Microsoft.Extensions.DependencyInjection` when using Microsoft's container.
+Install the package in the project that declares the steps.
+
+```shell
+dotnet add package TedToolkit.Orchestration.Pipeline
+```
+
+This example combines a caller input with a constant and writes `42`.
 
 ```csharp
-using Microsoft.Extensions.DependencyInjection;
+using System;
+using System.Threading;
 using TedToolkit.Orchestration.Pipeline;
 using TedToolkit.Orchestration.Pipeline.Attributes;
 
@@ -95,7 +92,13 @@ internal static class Steps
 }
 ```
 
-`Sum.Calculate` is a Composite Step, identified by its leading `StepGraph` parameter rather than an Attribute. Its function name is also the graph factory name, so `App.Run` composes it with `pipeline.Calculate(...)`. The parameters after `StepGraph` are its typed execution inputs. The generator recognizes the fixed value `2`, binds both results into the named `add` node, and generates `CalculateResult.Add`; the root result exposes it as `RunResult.Sum.Add`. A static partial class may group several differently named Composite functions and may mark several of them `[Pipeline]`; each receives its own Result, execution overload, and optional Pipeline class. Same-name Composite overloads are rejected. An asynchronous child changes the single entry point to `ExecuteAsync`. A Pipeline exposes one natural entry point: value Leaves return their business result, `void`/non-generic `Task` Leaves return `void`/`Task`, and Composites return their generated named result.
+Follow the value through the example.
+
+1. `App.Run` declares the root pipeline. Call the generated `RunPipeline.Execute` to run it.
+2. The leading `StepGraph` parameter makes `Sum.Calculate` a reusable composite. The `left` and `right` nodes supply `40` and `2` to `Add`.
+3. The local names `sum` and `add` become the result path `results.Sum.Add`. A composite exposes its child results by name.
+
+An asynchronous child changes the entry point to `ExecuteAsync`. A root leaf returns its own result, or `void` or `Task` for completion-only work. Each composite in a class needs a unique method name.
 
 Node-specific orchestration stays in the Composite declaration function:
 
@@ -129,9 +132,15 @@ Upgrading from the former Step/Composite object API? Follow the [function-declar
 
 ## Quick start: StateMachine
 
-Add `TedToolkit.Orchestration.StateMachine` from the feed that contains your build. Declare an enum, mark a sealed partial class, and describe each trigger with attributes:
+```shell
+dotnet add package TedToolkit.Orchestration.StateMachine
+```
+
+Use a [static graph](#check-a-state-change-without-creating-a-machine) for read-only checks. To execute transitions, declare triggers on a sealed partial class. This example prints `Closed -> Open` after the transition completes.
 
 ```csharp
+using System;
+using System.Threading.Tasks;
 using TedToolkit.Orchestration.StateMachine;
 
 var door = new DoorMachine();
@@ -157,7 +166,15 @@ public sealed partial class DoorMachine
 }
 ```
 
-The strict trigger throws `TriggerRejectedException` when no route is accepted. Use `TryOpenAsync` for a `TriggerResult<DoorState>` or `CanOpenAsync` to evaluate availability without running lifecycle callbacks. Every machine accepts an explicit initial state. An attribute-supplied state also enables a parameterless constructor.
+| Call | What it does | If no route matches |
+| --- | --- | --- |
+| `CanOpenAsync()` | Checks the current state and any guards without running callbacks | Returns `false` |
+| `TryOpenAsync()` | Attempts the transition and reports its outcome | Returns a rejected `TriggerResult<DoorState>` with the original state |
+| `OpenAsync()` | Executes the transition when the caller expects success | Throws `TriggerRejectedException` |
+
+A capability check does not reserve a transition. Execution evaluates guards again. Exceptions from guards, callbacks and subscribers propagate even through a `Try` call. An exit failure leaves the source active. Once the state changes, an entry failure leaves the destination active.
+
+Every machine accepts an explicit initial state. Providing a default in the attribute also enables a parameterless constructor.
 
 ### Check a state change without creating a machine
 

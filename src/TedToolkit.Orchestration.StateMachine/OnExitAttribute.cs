@@ -1,6 +1,6 @@
 namespace TedToolkit.Orchestration.StateMachine;
 
-/// <summary>Marks a method that runs whenever a transition exits one of the specified states.</summary>
+/// <summary>Runs before committing the destination. If the handler throws, the source remains active.</summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = true, Inherited = false)]
 public sealed class OnExitAttribute : Attribute
 {

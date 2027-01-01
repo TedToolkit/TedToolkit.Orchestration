@@ -4,11 +4,11 @@ namespace TedToolkit.Orchestration.Pipeline;
 /// <typeparam name="TValue">The step parameter type.</typeparam>
 public readonly struct StepArgument<TValue>
 {
-    /// <summary>Marks an expression for execution-time evaluation by the generator.</summary>
+    /// <summary>Binds an input expression that the generated executor evaluates before the retry loop.</summary>
     /// <param name="value">The expression whose source is mirrored.</param>
     public static implicit operator StepArgument<TValue>(TValue value) => default;
 
-    /// <summary>Marks an upstream result dependency.</summary>
+    /// <summary>Passes the upstream result to this parameter once the producing step succeeds.</summary>
     /// <param name="source">The upstream step marker.</param>
     public static implicit operator StepArgument<TValue>(StepBuilder<TValue> source) => default;
 }

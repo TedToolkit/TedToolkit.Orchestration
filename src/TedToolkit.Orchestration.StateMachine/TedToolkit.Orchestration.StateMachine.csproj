@@ -6,7 +6,7 @@
   </PropertyGroup>
   <PropertyGroup>
     <IsTrimmable Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net6.0'))">true</IsTrimmable>
-    <Description>Compile-time enum state machine source generator for .NET with typed transitions, guards, lifecycle callbacks, and transition notifications.</Description>
+    <Description>Generate static enum transition checks and command lookups, or execute typed .NET state machines with guards, lifecycle callbacks and events.</Description>
     <PackageTags>orchestration;state-machine;fsm;enum;source-generator;roslyn</PackageTags>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">true</IsAotCompatible>

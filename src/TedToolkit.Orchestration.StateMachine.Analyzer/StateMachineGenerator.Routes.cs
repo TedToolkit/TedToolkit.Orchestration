@@ -30,6 +30,7 @@ public sealed partial class StateMachineGenerator
             }
 
             return Method("CanTransition", ReturnType(DataType.Bool)).Public.Static
+                .AddRootDescription(Summary("Checks whether a direct edge connects the two states, regardless of command."))
                 .AddParameter(Parameter(_state, "source"))
                 .AddParameter(Parameter(_state, "destination"))
                 .AddStatement(dispatch)
@@ -42,6 +43,7 @@ public sealed partial class StateMachineGenerator
             var message = DataType.String.Type.Sub("Format").Invoke(
                 "No transition from {0} to {1} is declared.".ToLiteral(), Name("source"), Name("destination"));
             return Method("EnsureTransition", ReturnType(DataType.Void)).Public.Static
+                .AddRootDescription(Summary("Throws InvalidOperationException if no direct edge connects the two states."))
                 .AddParameter(Parameter(_state, "source"))
                 .AddParameter(Parameter(_state, "destination"))
                 .AddStatement(allowed.Not.If.AddStatement(DataType.FromType(typeof(InvalidOperationException))
@@ -67,6 +69,7 @@ public sealed partial class StateMachineGenerator
             }
 
             return Method("TryGetDestination", ReturnType(DataType.Bool)).Public.Static
+                .AddRootDescription(Summary("Looks up a command without executing it. Returns false and sets destination to its default value if no route matches."))
                 .AddParameter(Parameter(_state, "source"))
                 .AddParameter(Parameter(_command!, "trigger"))
                 .AddParameter(Parameter(SymbolType(model.StateType).Out, "destination"))
@@ -82,6 +85,7 @@ public sealed partial class StateMachineGenerator
             var lookup = Name("TryGetDestination").Invoke(source, trigger)
                 .AddArgument(new Argument(new VariableExpression(DataType.Var, "destination")).Out);
             return Method("GetDestination", ReturnType(_state)).Public.Static
+                .AddRootDescription(Summary("Returns the destination without executing the command. Throws TriggerRejectedException if no route matches."))
                 .AddParameter(Parameter(_state, "source"))
                 .AddParameter(Parameter(_command!, "trigger"))
                 .AddStatement(lookup.If.AddStatement(Name("destination").Return))
@@ -93,7 +97,8 @@ public sealed partial class StateMachineGenerator
         {
             var trigger = Name("trigger");
             var method = Method(model.FireName, ReturnType(model.IsAsync ? DataType.ValueTask : DataType.Void))
-                .Public.AddParameter(Parameter(_command!, "trigger"));
+                .Public.AddParameter(Parameter(_command!, "trigger"))
+                .AddRootDescription(Summary("Executes the command or throws TriggerRejectedException if it is rejected."));
             method.IsAsync = model.IsAsync;
             return Strict(method, Name("Try" + model.FireName).Invoke(trigger), trigger.Sub("ToString").Invoke());
         }
@@ -103,7 +108,8 @@ public sealed partial class StateMachineGenerator
             var result = query ? DataType.Bool : _result;
             var method = Method((query ? "Can" : "Try") + model.FireName,
                     ReturnType(model.IsAsync ? DataType.ValueTaskOf(result) : result))
-                .Public.AddParameter(Parameter(_command!, "trigger"));
+                .Public.AddParameter(Parameter(_command!, "trigger"))
+                .AddRootDescription(DispatchSummary(query));
             method.IsAsync = model.IsAsync;
             var dispatch = new SwitchStatement(Name("trigger"));
             foreach (var trigger in model.Triggers)
