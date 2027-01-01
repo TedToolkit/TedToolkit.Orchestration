@@ -28,32 +28,55 @@ public sealed partial class StateMachineGenerator
         "EnterConsumerCallback",
     ];
 
-    private static bool TryCreateModel(INamedTypeSymbol machine, out MachineModel? model, out string error)
+    private static bool TryCreateModel(INamedTypeSymbol machine, AttributeData[] attributes, out MachineModel? model, out string error)
     {
         model = null;
         error = "";
-        if (machine.TypeKind != TypeKind.Class || machine.IsStatic || machine.IsAbstract || machine.IsFileLocal ||
-            machine.ContainingType is not null || machine.Arity != 0 || !machine.IsSealed)
-            return Fail("use a sealed, non-generic, top-level partial class", out error);
+        if (attributes.Length != 1)
+            return Fail("declare exactly one StateMachine or TransitionGraph attribute", out error);
+
+        var attribute = attributes[0];
+        var type = attribute.AttributeClass!;
+        var graph = type.MetadataName == "TransitionGraphAttribute`1";
+        if (machine.TypeKind != TypeKind.Class || machine.IsFileLocal || machine.ContainingType is not null ||
+            machine.Arity != 0 || (graph ? !machine.IsStatic : machine.IsStatic || machine.IsAbstract || !machine.IsSealed))
+            return Fail(graph ? "use a static, non-generic, top-level partial class for a transition graph"
+                : "use a sealed, non-generic, top-level partial class", out error);
         if (machine.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax())
             .OfType<ClassDeclarationSyntax>().Any(declaration => !declaration.Modifiers.Any(SyntaxKind.PartialKeyword)))
             return Fail("declare the state machine class partial", out error);
         if (machine.BaseType is not { SpecialType: SpecialType.System_Object })
             return Fail("remove the explicit base class; the generator supplies StateMachine<TState>", out error);
-        var machineAttributes = machine.GetAttributes()
-            .Where(attribute => attribute.AttributeClass is { MetadataName: "StateMachineAttribute`1" } attributeClass &&
-                                attributeClass.ContainingNamespace.ToDisplayString() ==
-                                "TedToolkit.Orchestration.StateMachine").ToArray();
-        if (machineAttributes.Length != 1)
-            return Fail("declare exactly one StateMachine<TState> attribute with an enum state type", out error);
-        var machineAttributeType = machineAttributes[0].AttributeClass!;
-        if (machineAttributeType.TypeArguments.Length != 1 ||
-            machineAttributeType.TypeArguments[0] is not INamedTypeSymbol { TypeKind: TypeKind.Enum } stateType)
-            return Fail("declare exactly one StateMachine<TState> attribute with an enum state type", out error);
+        if (type.TypeArguments[0] is not INamedTypeSymbol { TypeKind: TypeKind.Enum } stateType)
+            return Fail("use an enum state type", out error);
+        var triggerType = type.TypeArguments.Length == 2 ? type.TypeArguments[1] as INamedTypeSymbol : null;
+        if (type.TypeArguments.Length == 2 && triggerType?.TypeKind != TypeKind.Enum)
+            return Fail("use an enum trigger type", out error);
+
+        bool Enabled(string name) => attribute.NamedArguments.Any(pair => pair.Key == name && pair.Value.Value is true);
+        var metadata = Enabled("GenerateTransitionMetadata");
+        var validation = graph || Enabled("GenerateTransitionValidation");
+        var classRoutes = machine.GetAttributes().Where(item => item.AttributeClass?.ToDisplayString() == TransitionAttributeName).ToArray();
+        if (graph)
+        {
+            if (classRoutes.Length == 0)
+                return Fail("declare at least one class-level TransitionTo on a transition graph", out error);
+            if (machine.GetMembers().OfType<IMethodSymbol>().SelectMany(method => method.GetAttributes()).Any(item =>
+                item.AttributeClass?.ToDisplayString() is TransitionAttributeName or OtherwiseAttributeName or
+                    OnEntryAttributeName or OnEntryFromAttributeName or OnExitAttributeName))
+                return Fail("a transition graph cannot declare trigger methods or lifecycle handlers", out error);
+            if (!TryReadRoutes(classRoutes, stateType, "transition graph", out var edges, out error)) return false;
+            if (edges.GroupBy(edge => (edge.Source, edge.Target)).Any(group => group.Count() > 1))
+                return Fail("a transition graph cannot repeat a source and destination pair", out error);
+            model = new MachineModel(machine, stateType, null, [], metadata, validation, null, edges);
+            return ValidateMembers(model, out error);
+        }
+        if (classRoutes.Length != 0)
+            return Fail("class-level TransitionTo requires a TransitionGraph", out error);
+
         string? initialState = null;
-        var machineAttribute = machineAttributes[0];
-        if (machineAttribute.ConstructorArguments.Length == 1 &&
-            !TryStateName(machineAttribute.ConstructorArguments[0], stateType, out initialState))
+        if (attribute.ConstructorArguments.Length == 1 &&
+            !TryStateName(attribute.ConstructorArguments[0], stateType, out initialState))
             return Fail($"the initial state must be a named {stateType.Name} member", out error);
         if (machine.InstanceConstructors.Any(constructor =>
                 !constructor.IsImplicitlyDeclared && constructor.Parameters.Length == 1 &&
@@ -62,33 +85,76 @@ public sealed partial class StateMachineGenerator
         if (initialState is not null && machine.InstanceConstructors.Any(constructor =>
                 !constructor.IsImplicitlyDeclared && constructor.Parameters.Length == 0))
             return Fail("remove the parameterless constructor; the generator supplies it when the StateMachine attribute declares an initial state", out error);
-        var generateMetadata = machineAttribute.NamedArguments.Any(pair =>
-            pair.Key == "GenerateTransitionMetadata" && pair.Value.Value is true);
-        if (generateMetadata && (machine.Name == "Transitions" || machine.GetMembers("Transitions").Length != 0))
-            return Fail("the generated transition metadata reserves the name 'Transitions'", out error);
-        foreach (var reservedName in ReservedMemberNames)
-            if (machine.GetMembers(reservedName).Length != 0)
-                return Fail($"rename member '{reservedName}'; the generated state machine reserves that name", out error);
-
         var triggers = new List<TriggerModel>();
         var stems = new HashSet<string>(StringComparer.Ordinal);
         foreach (var method in machine.GetMembers().OfType<IMethodSymbol>())
         {
-            var attributes = method.GetAttributes().Where(attribute =>
+            var routeAttributes = method.GetAttributes().Where(attribute =>
                 attribute.AttributeClass?.ToDisplayString() is TransitionAttributeName or OtherwiseAttributeName).ToArray();
-            if (attributes.Length == 0) continue;
-            if (!TryCreateTrigger(machine, stateType, method, attributes, out var trigger, out error)) return false;
+            if (routeAttributes.Length == 0) continue;
+            if (!TryCreateTrigger(machine, stateType, method, routeAttributes, out var trigger, out error)) return false;
             if (!stems.Add(trigger!.Stem))
                 return Fail($"trigger names must be unique after removing the Async suffix ('{trigger.Stem}')", out error);
-            if (machine.GetMembers(trigger.TryName).Length != 0 || machine.GetMembers(trigger.CanName).Length != 0)
-                return Fail($"rename members that collide with generated '{trigger.TryName}' or '{trigger.CanName}'", out error);
             triggers.Add(trigger);
         }
         if (triggers.Count == 0)
             return Fail("declare at least one partial trigger with TransitionTo", out error);
         if (!TryApplyLifecycle(machine, stateType, triggers, out error)) return false;
 
-        model = new MachineModel(machine, stateType, initialState, triggers, generateMetadata);
+        model = new MachineModel(machine, stateType, initialState, triggers, metadata, validation, triggerType, null);
+        return ValidateMembers(model, out error);
+    }
+
+    private static bool ValidateMembers(MachineModel model, out string error)
+    {
+        var machine = model.Machine;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        bool Conflicts(string name) => machine.Name == name || machine.GetMembers(name).Length != 0 || !names.Add(name);
+
+        if (model.GenerateMetadata && Conflicts("Transitions"))
+            return Fail("the generated transition metadata reserves the name 'Transitions'", out error);
+        if (model.GenerateValidation)
+        {
+            if (model.Routes.Any(route => route.GuardName is not null || route.Guard is not null ||
+                    route.IsFallback || route.HasHandler))
+                return Fail("static transition validation cannot bypass guards, fallback routes or lifecycle handlers", out error);
+            if (Conflicts("CanTransition") || Conflicts("EnsureTransition") ||
+                model.TriggerType is not null && Conflicts("TryGetDestination"))
+                return Fail("rename members that collide with CanTransition, EnsureTransition or TryGetDestination", out error);
+        }
+
+        if (!model.IsGraph)
+        {
+            foreach (var reservedName in ReservedMemberNames)
+                if (Conflicts(reservedName))
+                    return Fail($"rename member '{reservedName}'; the generated state machine reserves that name", out error);
+        }
+
+        if (model.TriggerType is not null && (Conflicts(model.FireName) ||
+            Conflicts("Try" + model.FireName) || Conflicts("Can" + model.FireName)))
+            return Fail($"rename members that collide with {model.FireName}, Try{model.FireName} or Can{model.FireName}", out error);
+
+        var values = new HashSet<object>();
+        foreach (var trigger in model.Triggers)
+        {
+            if (trigger.Method.Parameters.Any(parameter => parameter.Name is "__source" or "__result" ||
+                    trigger.HasGuards && parameter.Name is "__matches" or "__target"))
+                return Fail($"trigger '{trigger.Method.Name}' has a parameter reserved by generated dispatch", out error);
+            if (Conflicts(trigger.TryName) || Conflicts(trigger.CanName))
+                return Fail($"rename members that collide with generated '{trigger.TryName}' or '{trigger.CanName}'", out error);
+            if (!trigger.IsAsync && trigger.Routes.Any(route => route.IsAsync))
+                return Fail($"synchronous trigger '{trigger.Method.Name}' cannot use an asynchronous guard or lifecycle handler", out error);
+            if (model.TriggerType is not { } type) continue;
+            if (trigger.Method.Parameters.Length != 0)
+                return Fail($"enum dispatch requires parameterless triggers; '{trigger.Method.Name}' has parameters", out error);
+            var member = type.GetMembers(trigger.Stem).OfType<IFieldSymbol>().FirstOrDefault(field => field.HasConstantValue);
+            if (member?.ConstantValue is not { } value)
+                return Fail($"trigger '{trigger.Method.Name}' requires enum member '{type.Name}.{trigger.Stem}'", out error);
+            if (!values.Add(value))
+                return Fail($"more than one trigger maps to the enum value of '{type.Name}.{trigger.Stem}'", out error);
+        }
+
+        error = "";
         return true;
     }
 
@@ -100,8 +166,8 @@ public sealed partial class StateMachineGenerator
         if (method.DeclaredAccessibility != Accessibility.Public || method.IsStatic || method.IsAbstract ||
             method.IsVirtual || method.IsGenericMethod || !method.IsPartialDefinition || method.PartialImplementationPart is not null)
             return Fail($"trigger '{method.Name}' must be a public, non-static partial method declaration without a body", out error);
-        if (!IsValueTask(method.ReturnType))
-            return Fail($"trigger '{method.Name}' must return ValueTask", out error);
+        if (!method.ReturnsVoid && !IsValueTask(method.ReturnType))
+            return Fail($"trigger '{method.Name}' must return ValueTask or void", out error);
         if (method.Parameters.Any(parameter => parameter.RefKind != RefKind.None || parameter.Type.IsRefLikeType ||
             parameter.Type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer))
             return Fail($"trigger '{method.Name}' parameters must be supported by-value values", out error);
@@ -111,32 +177,16 @@ public sealed partial class StateMachineGenerator
         if (method.Parameters.Any(parameter => parameter.HasExplicitDefaultValue && !IsCancellationToken(parameter.Type)))
             return Fail($"trigger '{method.Name}' only supports a default value on its final CancellationToken", out error);
 
-        var routes = new List<RouteModel>();
-        foreach (var attribute in attributes)
-        {
-            var fallback = attribute.AttributeClass?.ToDisplayString() == OtherwiseAttributeName;
-            if (attribute.ConstructorArguments.Length != 2 ||
-                !TryStateName(attribute.ConstructorArguments[0], stateType, out var target))
-                return Fail($"trigger '{method.Name}' has a target that is not a named {stateType.Name} member", out error);
-            var sources = attribute.ConstructorArguments[1];
-            if (sources.Kind != TypedConstantKind.Array || sources.Values.IsDefaultOrEmpty)
-                return Fail($"trigger '{method.Name}' must declare at least one source state", out error);
-            string? guardName = null;
-            if (!fallback)
-                guardName = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "Guard").Value.Value as string;
-            foreach (var source in sources.Values)
-            {
-                if (!TryStateName(source, stateType, out var sourceName))
-                    return Fail($"trigger '{method.Name}' has a source that is not a named {stateType.Name} member", out error);
-                routes.Add(new RouteModel(sourceName, target, guardName, fallback));
-            }
-        }
-
+        if (!TryReadRoutes(attributes, stateType, $"trigger '{method.Name}'", out var routes, out error)) return false;
         var stem = method.Name.EndsWith("Async", StringComparison.Ordinal) ? method.Name.Substring(0, method.Name.Length - 5) : method.Name;
         CallbackModel? convention = null;
         var conventionName = "Can" + stem;
-        if (machine.GetMembers(conventionName).OfType<IMethodSymbol>().Any() &&
-            !TryResolveGuard(machine, method, conventionName, out convention, out error)) return false;
+        if (machine.GetMembers(conventionName).OfType<IMethodSymbol>().Any())
+        {
+            if (method.ReturnsVoid)
+                return Fail($"'{conventionName}' is generated for the synchronous trigger. Use an explicit Guard with a different name", out error);
+            if (!TryResolveGuard(machine, method, conventionName, out convention, out error)) return false;
+        }
 
         foreach (var group in routes.GroupBy(route => route.Source, StringComparer.Ordinal))
         {
@@ -160,11 +210,38 @@ public sealed partial class StateMachineGenerator
             route.Guard = guard;
         }
 
-        var duplicate = routes.GroupBy(route => route.Source + "|" + route.Target + "|" + route.IsFallback + "|" + route.GuardName,
-            StringComparer.Ordinal).FirstOrDefault(group => group.Count() > 1);
-        if (duplicate is not null) return Fail($"trigger '{method.Name}' declares the same transition more than once", out error);
+        if (routes.GroupBy(route => (route.Source, route.Target, route.IsFallback, route.GuardName)).Any(group => group.Count() > 1))
+            return Fail($"trigger '{method.Name}' declares the same transition more than once", out error);
 
         trigger = new TriggerModel(method, stem, routes);
+        return true;
+    }
+
+    private static bool TryReadRoutes(AttributeData[] attributes, INamedTypeSymbol stateType, string owner,
+        out List<RouteModel> routes, out string error)
+    {
+        error = "";
+        routes = new List<RouteModel>();
+        foreach (var attribute in attributes)
+        {
+            var fallback = attribute.AttributeClass?.ToDisplayString() == OtherwiseAttributeName;
+            if (attribute.ConstructorArguments.Length != 2 ||
+                !TryStateName(attribute.ConstructorArguments[0], stateType, out var target))
+                return Fail($"{owner} has a target that is not a named {stateType.Name} member", out error);
+            var sources = attribute.ConstructorArguments[1];
+            if (sources.Kind != TypedConstantKind.Array || sources.Values.IsDefaultOrEmpty)
+                return Fail($"{owner} must declare at least one source state", out error);
+            string? guardName = null;
+            if (!fallback)
+                guardName = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "Guard").Value.Value as string;
+            foreach (var source in sources.Values)
+            {
+                if (!TryStateName(source, stateType, out var sourceName))
+                    return Fail($"{owner} has a source that is not a named {stateType.Name} member", out error);
+                routes.Add(new RouteModel(sourceName, target, guardName, fallback));
+            }
+        }
+
         return true;
     }
 
@@ -379,39 +456,32 @@ public sealed partial class StateMachineGenerator
         return false;
     }
 
-    private sealed class MachineModel
+    private sealed class MachineModel(INamedTypeSymbol machine, INamedTypeSymbol stateType, string? initialState,
+        IReadOnlyList<TriggerModel> triggers, bool metadata, bool validation, INamedTypeSymbol? triggerType,
+        IReadOnlyList<RouteModel>? graph)
     {
-        internal MachineModel(INamedTypeSymbol machine, INamedTypeSymbol stateType, string? initialState,
-            IReadOnlyList<TriggerModel> triggers, bool generateMetadata)
-        {
-            GenerateMetadata = generateMetadata;
-            Machine = machine;
-            StateType = stateType;
-            InitialState = initialState;
-            Triggers = triggers;
-        }
-
-        internal INamedTypeSymbol Machine { get; }
-        internal INamedTypeSymbol StateType { get; }
-        internal string? InitialState { get; }
-        internal bool GenerateMetadata { get; }
-        internal IReadOnlyList<TriggerModel> Triggers { get; }
+        internal INamedTypeSymbol Machine { get; } = machine;
+        internal INamedTypeSymbol StateType { get; } = stateType;
+        internal INamedTypeSymbol? TriggerType { get; } = triggerType;
+        internal string? InitialState { get; } = initialState;
+        internal bool GenerateMetadata { get; } = metadata;
+        internal bool GenerateValidation { get; } = validation;
+        internal bool IsGraph => graph is not null;
+        internal IReadOnlyList<TriggerModel> Triggers { get; } = triggers;
+        internal IEnumerable<RouteModel> Routes => graph ?? Triggers.SelectMany(trigger => trigger.Routes);
+        internal bool IsAsync => Triggers.Any(trigger => trigger.IsAsync);
+        internal string FireName => IsAsync ? "FireAsync" : "Fire";
     }
 
-    private sealed class TriggerModel
+    private sealed class TriggerModel(IMethodSymbol method, string stem, IReadOnlyList<RouteModel> routes)
     {
-        internal TriggerModel(IMethodSymbol method, string stem, IReadOnlyList<RouteModel> routes)
-        {
-            Method = method;
-            Stem = stem;
-            Routes = routes;
-        }
-
-        internal IMethodSymbol Method { get; }
-        internal string Stem { get; }
-        internal string TryName => "Try" + Stem + "Async";
-        internal string CanName => "Can" + Stem + "Async";
-        internal IReadOnlyList<RouteModel> Routes { get; }
+        internal IMethodSymbol Method { get; } = method;
+        internal string Stem { get; } = stem;
+        internal bool IsAsync => !Method.ReturnsVoid;
+        internal bool HasGuards => Routes.Any(route => route.Guard is not null);
+        internal string TryName => "Try" + Stem + (IsAsync ? "Async" : "");
+        internal string CanName => "Can" + Stem + (IsAsync ? "Async" : "");
+        internal IReadOnlyList<RouteModel> Routes { get; } = routes;
     }
 
     private sealed class RouteModel
@@ -432,6 +502,9 @@ public sealed partial class StateMachineGenerator
         internal CallbackModel? ExitAction { get; set; }
         internal CallbackModel? EntryAction { get; set; }
         internal CallbackModel? EntryFromAction { get; set; }
+        internal bool HasHandler => ExitAction is not null || EntryAction is not null || EntryFromAction is not null;
+        internal bool IsAsync => Guard?.IsAsync == true || ExitAction?.IsAsync == true ||
+            EntryAction?.IsAsync == true || EntryFromAction?.IsAsync == true;
     }
 
     private sealed class CallbackModel(IMethodSymbol method, IReadOnlyList<IParameterSymbol?> arguments, bool isAsync)

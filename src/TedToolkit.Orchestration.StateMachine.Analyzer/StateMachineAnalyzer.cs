@@ -10,8 +10,6 @@ namespace TedToolkit.Orchestration.StateMachine.Analyzer;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StateMachineAnalyzer : DiagnosticAnalyzer
 {
-    private const string MachineAttributeName =
-        "TedToolkit.Orchestration.StateMachine.StateMachineAttribute`1";
     private const string MachineBaseName =
         "TedToolkit.Orchestration.StateMachine.StateMachine`1";
 
@@ -26,11 +24,12 @@ public sealed class StateMachineAnalyzer : DiagnosticAnalyzer
         context.EnableConcurrentExecution();
         context.RegisterCompilationStartAction(start =>
         {
-            var machineAttribute = start.Compilation.GetTypeByMetadataName(MachineAttributeName);
+            var machineAttribute = start.Compilation.GetTypeByMetadataName(StateMachineGenerator.MachineAttributeName);
+            var typedAttribute = start.Compilation.GetTypeByMetadataName(StateMachineGenerator.TypedAttributeName);
             var machineBase = start.Compilation.GetTypeByMetadataName(MachineBaseName);
             if (machineAttribute is null || machineBase is null) return;
             start.RegisterOperationAction(
-                operation => AnalyzeAssignment(operation, machineAttribute, machineBase),
+                operation => AnalyzeAssignment(operation, machineAttribute, typedAttribute, machineBase),
                 OperationKind.SimpleAssignment);
         });
     }
@@ -38,6 +37,7 @@ public sealed class StateMachineAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeAssignment(
         OperationAnalysisContext context,
         INamedTypeSymbol machineAttribute,
+        INamedTypeSymbol? typedAttribute,
         INamedTypeSymbol machineBase)
     {
         var assignment = (ISimpleAssignmentOperation)context.Operation;
@@ -45,7 +45,8 @@ public sealed class StateMachineAnalyzer : DiagnosticAnalyzer
             !SymbolEqualityComparer.Default.Equals(target.Property.ContainingType.OriginalDefinition, machineBase) ||
             context.ContainingSymbol.ContainingType is not { } containingType ||
             !containingType.GetAttributes().Any(attribute =>
-                SymbolEqualityComparer.Default.Equals(attribute.AttributeClass?.OriginalDefinition, machineAttribute)))
+                SymbolEqualityComparer.Default.Equals(attribute.AttributeClass?.OriginalDefinition, machineAttribute) ||
+                typedAttribute is not null && SymbolEqualityComparer.Default.Equals(attribute.AttributeClass?.OriginalDefinition, typedAttribute)))
             return;
 
         context.ReportDiagnostic(Diagnostic.Create(

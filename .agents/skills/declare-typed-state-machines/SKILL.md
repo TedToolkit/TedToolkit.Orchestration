@@ -11,7 +11,10 @@ Start with a transition table of current state, trigger, guard, destination, and
 ## Workflow
 
 - Model states and triggers explicitly. Declare routes and guards in the machine definition and build to validate unsupported or ambiguous transitions.
-- Select the generated strict, `Try...Async`, or `Can...Async` trigger API according to whether the caller should throw, attempt a transition, or check availability.
+- For snapshot validation alone, use a static partial `[TransitionGraph<TState>]` with class-level `[TransitionTo(destination, source)]` declarations. Call `CanTransition` or `EnsureTransition`. Add `GenerateTransitionMetadata = true` only if callers need to enumerate edges.
+- For executable machines, select `public partial void` for synchronous routes or `public partial ValueTask` for routes that can await. Synchronous triggers reserve `Can<Trigger>`, so give guards a distinct explicit name.
+- Use `[StateMachine<TState, TTrigger>]` for parameterless commands named after trigger enum members. Choose strict, Try or Can dispatch. Use the Async suffix on enum dispatch if any trigger returns ValueTask.
+- Enable `GenerateTransitionValidation` only on machines without guards, fallback routes or lifecycle hooks. Typed machines also get `TryGetDestination`. Query guarded availability through the generated instance methods.
 - Verify a successful route, a rejected guard, and relevant entry or exit ordering using the generated consumer API.
 
 ## Example
