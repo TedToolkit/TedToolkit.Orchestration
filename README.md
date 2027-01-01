@@ -4,7 +4,7 @@ Strongly typed, compile-time orchestration for .NET. The repository contains two
 
 [![Build](https://github.com/TedToolkit/TedToolkit.Orchestration/actions/workflows/build.yml/badge.svg?branch=development)](https://github.com/TedToolkit/TedToolkit.Orchestration/actions/workflows/build.yml)
 
-Both runtime packages include their matching analyzer and source generator. Consumers write declarations; the compiler validates them and emits direct, typed execution code.
+Both runtime packages include their matching analyzer and source generator. The generators use TedToolkit.RoslynHelper at compile time. Consumers write declarations and the compiler validates them and emits direct, typed execution code.
 
 Both packages target .NET Standard 2.0, .NET Standard 2.1, .NET Framework 4.7.2 and 4.8, and .NET 6 through .NET 11.
 
@@ -166,7 +166,7 @@ For each declared trigger the generator supplies:
 
 ### Inspect declared transitions
 
-Set `[StateMachine<DoorState>(DoorState.Closed, GenerateTransitionMetadata = true)]` on the example above to expose `DoorMachine.Transitions`. The generator emits a shared read-only list of `TransitionMetadata<DoorState>` with one entry per source and candidate, including fallback routes.
+With C# 12 or later, set `[StateMachine<DoorState>(DoorState.Closed, GenerateTransitionMetadata = true)]` on the example above to expose `DoorMachine.Transitions`. The generator emits a shared read-only list of `TransitionMetadata<DoorState>` with one entry per source and candidate, including fallback routes.
 
 ```csharp
 foreach (var route in DoorMachine.Transitions)

@@ -31,6 +31,74 @@ public class StateMachineGeneratorTests
     private static CSharpParseOptions ParseOptions => new(LanguageVersion.Preview);
 
     [Test]
+    public async Task ComposesGeneratedMembersWithRoslynHelper()
+    {
+        var references = typeof(StateMachineGenerator).Assembly.GetReferencedAssemblies();
+        await Assert.That(references.Any(reference => reference.Name == "TedToolkit.RoslynHelper")).IsTrue();
+
+        var run = await Compile<Func<Task<string>>>("""
+            namespace @event
+            {
+                public enum Stage { @new, Done }
+
+                [StateMachine<Stage>(Stage.@new, GenerateTransitionMetadata = true)]
+                public sealed partial class @class
+                {
+                    [TransitionTo(Stage.Done, Stage.@new)]
+                    public partial ValueTask SendAsync(
+                        System.Collections.Generic.List<string?[,]>? @params, CancellationToken token = default);
+
+                    [TransitionTo(Stage.@new, Stage.Done)]
+                    public partial ValueTask ResetAsync(params string?[] values);
+                }
+            }
+
+            public static class Scenario
+            {
+                public static async Task<string> Run()
+                {
+                    var order = new @event.@class();
+                    if (!await order.CanSendAsync(null)) throw new Exception();
+                    await order.SendAsync(null);
+                    await order.ResetAsync("a", null);
+                    return $"{order.State}:{@event.@class.Transitions.Count}";
+                }
+            }
+            """);
+        await Assert.That(await run()).IsEqualTo("new:2");
+    }
+
+    [Test]
+    public async Task PreservesConstructedContainingTypesInGeneratedSignatures()
+    {
+        var run = await Compile<Func<Task<bool>>>("""
+            public class Envelope<T>
+            {
+                public enum Stage { Open, Closed }
+                public record Payload<U>(T Value, U Tag);
+            }
+
+            [StateMachine<Envelope<int>.Stage>(Envelope<int>.Stage.Open)]
+            public sealed partial class Machine
+            {
+                [TransitionTo(Envelope<int>.Stage.Closed, Envelope<int>.Stage.Open)]
+                public partial ValueTask CloseAsync(Envelope<int>.Payload<string?>? item);
+            }
+
+            public static class Scenario
+            {
+                public static async Task<bool> Run()
+                {
+                    var machine = new Machine();
+                    await machine.CloseAsync(new Envelope<int>.Payload<string?>(1, null));
+                    return machine.State == Envelope<int>.Stage.Closed;
+                }
+            }
+            """);
+        await Assert.That(await run()).IsTrue();
+    }
+
+    [Test]
     public async Task MetadataDescribesResolvedRoutesWithoutRunningGuards()
     {
         var run = await Compile<Func<string>>("""
