@@ -133,7 +133,7 @@ public sealed partial class StateMachineGenerator
         }
 
         var stem = method.Name.EndsWith("Async", StringComparison.Ordinal) ? method.Name.Substring(0, method.Name.Length - 5) : method.Name;
-        GuardModel? convention = null;
+        CallbackModel? convention = null;
         var conventionName = "Can" + stem;
         if (machine.GetMembers(conventionName).OfType<IMethodSymbol>().Any() &&
             !TryResolveGuard(machine, method, conventionName, out convention, out error)) return false;
@@ -169,18 +169,18 @@ public sealed partial class StateMachineGenerator
     }
 
     private static bool TryResolveGuard(INamedTypeSymbol machine, IMethodSymbol trigger, string name,
-        out GuardModel? guard, out string error)
+        out CallbackModel? guard, out string error)
     {
         guard = null;
         error = "";
-        var compatible = new List<GuardModel>();
+        var compatible = new List<CallbackModel>();
         foreach (var method in machine.GetMembers(name).OfType<IMethodSymbol>())
         {
             if (method.IsGenericMethod || method.RefKind != RefKind.None) continue;
             var isAsync = IsValueTaskOfBoolean(method.ReturnType) || IsTaskOfBoolean(method.ReturnType);
             if (!isAsync && method.ReturnType.SpecialType != SpecialType.System_Boolean) continue;
             if (TryBindParameters(trigger, method, out var arguments))
-                compatible.Add(new GuardModel(method, arguments, isAsync));
+                compatible.Add(new CallbackModel(method, arguments, isAsync));
         }
         if (compatible.Count != 1)
             return Fail($"guard '{name}' for trigger '{trigger.Name}' must resolve to one bool, Task<bool>, or ValueTask<bool> method whose parameters bind by name and type", out error);
@@ -276,7 +276,7 @@ public sealed partial class StateMachineGenerator
     }
 
     private static bool TryResolveLifecycleAction(IReadOnlyList<LifecycleDeclaration> declarations,
-        LifecycleKind kind, string state, string? triggerName, IMethodSymbol trigger, out ActionModel? action,
+        LifecycleKind kind, string state, string? triggerName, IMethodSymbol trigger, out CallbackModel? action,
         out string error)
     {
         action = null;
@@ -295,7 +295,7 @@ public sealed partial class StateMachineGenerator
     }
 
     private static bool TryCreateLifecycleAction(IMethodSymbol method, IMethodSymbol trigger,
-        out ActionModel? action, out string error)
+        out CallbackModel? action, out string error)
     {
         action = null;
         error = "";
@@ -309,7 +309,7 @@ public sealed partial class StateMachineGenerator
             return Fail($"lifecycle handler '{method.Name}' must return void, Task, or ValueTask", out error);
         if (!TryBindParameters(trigger, method, out var arguments))
             return Fail($"lifecycle handler '{method.Name}' parameters must bind by name and type to trigger '{trigger.Name}'", out error);
-        action = new ActionModel(method, arguments, isAsync);
+        action = new CallbackModel(method, arguments, isAsync);
         return true;
     }
 
@@ -428,24 +428,17 @@ public sealed partial class StateMachineGenerator
         internal string Target { get; }
         internal string? GuardName { get; }
         internal bool IsFallback { get; }
-        internal GuardModel? Guard { get; set; }
-        internal ActionModel? ExitAction { get; set; }
-        internal ActionModel? EntryAction { get; set; }
-        internal ActionModel? EntryFromAction { get; set; }
+        internal CallbackModel? Guard { get; set; }
+        internal CallbackModel? ExitAction { get; set; }
+        internal CallbackModel? EntryAction { get; set; }
+        internal CallbackModel? EntryFromAction { get; set; }
     }
 
-    private sealed class GuardModel
+    private sealed class CallbackModel(IMethodSymbol method, IReadOnlyList<IParameterSymbol?> arguments, bool isAsync)
     {
-        internal GuardModel(IMethodSymbol method, IReadOnlyList<IParameterSymbol?> arguments, bool isAsync)
-        {
-            Method = method;
-            Arguments = arguments;
-            IsAsync = isAsync;
-        }
-
-        internal IMethodSymbol Method { get; }
-        internal IReadOnlyList<IParameterSymbol?> Arguments { get; }
-        internal bool IsAsync { get; }
+        internal IMethodSymbol Method { get; } = method;
+        internal IReadOnlyList<IParameterSymbol?> Arguments { get; } = arguments;
+        internal bool IsAsync { get; } = isAsync;
     }
 
     private enum LifecycleKind
@@ -470,19 +463,5 @@ public sealed partial class StateMachineGenerator
         internal string State { get; }
         internal string? TriggerName { get; }
         internal bool Matched { get; set; }
-    }
-
-    private sealed class ActionModel
-    {
-        internal ActionModel(IMethodSymbol method, IReadOnlyList<IParameterSymbol?> arguments, bool isAsync)
-        {
-            Method = method;
-            Arguments = arguments;
-            IsAsync = isAsync;
-        }
-
-        internal IMethodSymbol Method { get; }
-        internal IReadOnlyList<IParameterSymbol?> Arguments { get; }
-        internal bool IsAsync { get; }
     }
 }

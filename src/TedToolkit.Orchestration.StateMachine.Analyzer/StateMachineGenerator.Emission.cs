@@ -186,8 +186,7 @@ public sealed partial class StateMachineGenerator
             var matches = Name("__matches");
             foreach (var candidate in candidates)
             {
-                var guard = candidate.Guard!;
-                var accepted = Callback(guard.Method, guard.Arguments, guard.IsAsync).If
+                var accepted = Callback(candidate.Guard!).If
                     .AddStatement(matches.PostIncrement());
                 if (!query) accepted.AddStatement(Name("__target").Assign(StateValue(candidate.Target)));
                 section.AddStatement(Name("EnterConsumerCallback").Invoke().Using.AddStatement(accepted));
@@ -235,18 +234,17 @@ public sealed partial class StateMachineGenerator
             body.AddStatement(_result.Type.Sub("Success").Invoke(source, target).Return);
         }
 
-        private static IExpression Callback(IMethodSymbol method, IReadOnlyList<IParameterSymbol?> arguments, bool isAsync)
+        private static IExpression Callback(CallbackModel callback)
         {
-            var call = Name(method.Name).Invoke(arguments.Select(parameter =>
+            var call = Name(callback.Method.Name).Invoke(callback.Arguments.Select(parameter =>
                 parameter is null ? SimpleNameExpression.Default : Name(parameter.Name)).ToArray());
-            return isAsync ? call.ConfigureAwait(false).Await() : call;
+            return callback.IsAsync ? call.ConfigureAwait(false).Await() : call;
         }
 
-        private static void AddAction(IStatementOwner body, ActionModel? action)
+        private static void AddAction(IStatementOwner body, CallbackModel? action)
         {
             if (action is null) return;
-            var call = Callback(action.Method, action.Arguments, action.IsAsync);
-            body.AddStatement(Name("EnterConsumerCallback").Invoke().Using.AddStatement(call));
+            body.AddStatement(Name("EnterConsumerCallback").Invoke().Using.AddStatement(Callback(action)));
         }
     }
 }
