@@ -12,9 +12,6 @@ public sealed class StateMachineAttribute<TState> : Attribute
     /// <summary>Generate static CanTransition and EnsureTransition for unconditional routes without lifecycle handlers.</summary>
     public bool GenerateTransitionValidation { get; set; }
 
-    /// <summary>Generate destination-based dispatch for triggers with an optional shared context.</summary>
-    public bool GenerateMoveTo { get; set; }
-
     /// <summary>Initializes the attribute without declaring a default initial state.</summary>
     public StateMachineAttribute()
     {
@@ -40,9 +37,6 @@ public sealed class StateMachineAttribute<TState, TTrigger> : Attribute
 
     /// <summary>Generate CanTransition, EnsureTransition, GetDestination and TryGetDestination for unconditional routes without handlers.</summary>
     public bool GenerateTransitionValidation { get; set; }
-
-    /// <summary>Generate destination-based dispatch for the parameterless commands.</summary>
-    public bool GenerateMoveTo { get; set; }
 
     /// <summary>Require an explicit initial state when constructing the machine.</summary>
     public StateMachineAttribute() { }

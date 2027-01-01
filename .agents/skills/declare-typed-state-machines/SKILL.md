@@ -15,7 +15,6 @@ Start with a transition table of current state, trigger, guard, destination, and
 - For executable machines, select `public partial void` for synchronous routes or `public partial ValueTask` for routes that can await. Synchronous triggers reserve `Can<Trigger>`, so give guards a distinct explicit name.
 - Use `[StateMachine<TState, TTrigger>]` for parameterless commands named after trigger enum members. Choose strict, Try or Can dispatch. Use the Async suffix on enum dispatch if any trigger returns ValueTask.
 - Enable `GenerateTransitionValidation` only on machines without guards, enum conditions, fallback routes or lifecycle hooks. Typed machines get `TryGetDestination` and strict `GetDestination`. Query guarded availability through the generated instance methods.
-- Use `GenerateMoveTo` when a requested destination identifies one trigger per source. Share a single context type across triggers. Check that a rejected move leaves state and callbacks untouched even when a fallback would select another destination.
 - Use `[TransitionWhen(destination, source, enumValue)]` for a trigger taking an enum, with an optional trailing cancellation token. Reserve `TransitionOtherwiseTo` for the unmatched case.
 - Verify a successful route, a rejected guard, and relevant entry or exit ordering using the generated consumer API.
 

@@ -196,15 +196,15 @@ public sealed partial class CommandDoor
 - A `public partial void Open()` trigger generates synchronous `CanOpen()` and `TryOpen()` companions. All its guards and callbacks must be synchronous. For a guard, use a distinct method name such as `Guard = nameof(IsUnlocked)` because `CanOpen` is generated. Direct triggers on `[StateMachine<TState>]` can also take arguments.
 - `CommandDoor.Transitions` contains `TransitionMetadata<DoorState, DoorCommand>` with enum trigger values. No parsing of method names is needed at runtime.
 
-### Move to a requested state with context
+### Select a destination from an enum argument
 
-Enable `GenerateMoveTo` when the caller knows the destination and the machine owns the rules for reaching it. This example also uses `TransitionWhen` to replace guards that compare an enum argument with a constant.
+Use `TransitionWhen` for guards that compare an enum argument with a constant.
 
 ```csharp
 public enum Stage { Downloading, Ready, Available, Failed }
 public enum Outcome { Verified, Unavailable, Error }
 
-[StateMachine<Stage>(Stage.Downloading, GenerateMoveTo = true)]
+[StateMachine<Stage>(Stage.Downloading)]
 public sealed partial class Download
 {
     [TransitionWhen(Stage.Ready, Stage.Downloading, Outcome.Verified)]
@@ -216,14 +216,10 @@ public sealed partial class Download
 
 ```csharp
 var download = new Download();
-var canInstall = download.CanMoveTo(Stage.Ready, Outcome.Unavailable); // false
-var result = download.TryMoveTo(Stage.Ready, Outcome.Error); // GuardRejected, still Downloading
-download.MoveTo(Stage.Ready, Outcome.Verified); // commits Ready
+download.Finish(Outcome.Unavailable); // enters Stage.Available
 ```
 
-- Each source/destination pair must identify one trigger. A move runs that trigger's selection logic once. If the chosen route points elsewhere, the move fails before exit, state mutation or notifications. A missing edge yields `NotPermitted`. Strict moves throw `TriggerRejectedException` on either rejection. Call `Finish(outcome)` directly when any selected destination is acceptable.
-- On `[StateMachine<TState>]`, triggers may take one shared context type or omit the context. A context can be a record containing the original and updated snapshots. A trailing `CancellationToken` is required on moves if any trigger requires one. Enum commands on `[StateMachine<TState, TTrigger>]` remain parameterless. If any trigger returns `ValueTask`, use `MoveToAsync`, `TryMoveToAsync` and `CanMoveToAsync`.
-- `TransitionWhen(destination, source, value)` requires a single enum argument, optionally followed by a cancellation token. Use distinct named values per source. Numeric aliases count as duplicates. Cases may share a fallback. Keep method guards and enum cases separate for each source. Without a fallback an unmatched value yields `GuardRejected`.
+`TransitionWhen(destination, source, value)` requires a single enum argument, optionally followed by a cancellation token. Use distinct named values per source. Numeric aliases count as duplicates. Cases may share a fallback. Keep method guards and enum cases separate for each source. Without a fallback an unmatched value yields `GuardRejected`.
 
 ### Inspect declared transitions
 

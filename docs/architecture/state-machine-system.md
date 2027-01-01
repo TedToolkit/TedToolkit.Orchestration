@@ -22,10 +22,6 @@ A typed machine binds each parameterless trigger to an enum constant with the sa
 
 Static validation uses generated comparisons over the same routes. `GenerateTransitionValidation` enables `CanTransition` and `EnsureTransition`, plus `TryGetDestination` and its strict wrapper `GetDestination` for typed machines. The generator rejects guards, enum conditions, fallback routes and lifecycle hooks in this mode. Static checks consider direct edges only, never mutate state and publish no events. They work independently of metadata generation.
 
-With `GenerateMoveTo`, the compiler indexes direct edges by destination and source. Distinct triggers cannot claim the same pair. Each trigger accepts zero or one context argument of the shared type and an optional trailing cancellation token. The generated move surface requires a token if any trigger requires one. The dispatcher forwards only the arguments each trigger accepts. A machine with an asynchronous trigger uses asynchronous moves.
-
-Moves reuse the trigger's capability and attempt paths. Only triggers that can select multiple destinations from one source need a private shared implementation with a requested destination. A direct trigger passes null. A move supplies its target. A guard, enum case or fallback selecting another target yields `GuardRejected` before exit. Capability checks evaluate selection without executing lifecycle handlers. The usual ambiguity and reentry protections still apply.
-
 `TransitionWhen` binds an enum parameter to named constants and emits a switch in the source branch. Aliases of a value map to the same case. Duplicate values or mixing enum cases with method guards or unconditional candidates on the same source fail compilation. The optional metadata exposes the matched constant in `When` while keeping the existing five positional fields.
 
 A static partial class with `[TransitionGraph<TState>]` and class-level `TransitionTo` declarations shares the route reader and static validation emitter. It has no runtime base, constructors or trigger methods. Duplicate edges are invalid. Optional metadata exposes only `TransitionEdge<TState>` pairs.

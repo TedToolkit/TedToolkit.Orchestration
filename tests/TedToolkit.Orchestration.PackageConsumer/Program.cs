@@ -31,9 +31,10 @@ public static class Program
             throw new InvalidOperationException("Synchronous enum dispatch failed.");
 
         var approval = new Approval(OrderState.Draft);
-        if (approval.CanMoveTo(target, Decision.Defer) || !approval.TryMoveTo(target, Decision.Accept).Succeeded ||
+        if (!approval.TryDecide(Decision.Defer).Succeeded || approval.State != OrderState.Draft ||
+            !approval.TryDecide(Decision.Accept).Succeeded ||
             approval.State != target || Approval.Transitions[0].When is not Decision.Accept)
-            throw new InvalidOperationException("Conditional destination dispatch failed.");
+            throw new InvalidOperationException("Conditional trigger dispatch failed.");
 
         var machine = new OrderMachine();
         await machine.CompleteAsync();
@@ -114,7 +115,7 @@ public sealed partial class TypedOrder
 
 public enum Decision { Accept, Defer }
 
-[StateMachine<OrderState>(GenerateMoveTo = true, GenerateTransitionMetadata = true)]
+[StateMachine<OrderState>(GenerateTransitionMetadata = true)]
 public sealed partial class Approval
 {
     [TransitionWhen(OrderState.Completed, OrderState.Draft, Decision.Accept)]
