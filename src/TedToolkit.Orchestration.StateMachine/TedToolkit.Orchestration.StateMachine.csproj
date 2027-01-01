@@ -15,15 +15,14 @@
     <PackageReference Include="System.Threading.Tasks.Extensions"
                       Condition="'$(TargetFramework)' == 'net472' Or '$(TargetFramework)' == 'net48'" />
     <ProjectReference Include="../TedToolkit.Orchestration.StateMachine.Analyzer/TedToolkit.Orchestration.StateMachine.Analyzer.csproj"
-                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all"
+                      GlobalPropertiesToRemove="PublishTrimmed;TrimMode;RuntimeIdentifier;SelfContained" />
   </ItemGroup>
+  <Import Project="../TedToolkit.Orchestration.StateMachine.Analyzer/AnalyzerAssets.props" />
   <ItemGroup>
     <None Remove="README.md" />
     <None Include="../../README.md" Pack="true" PackagePath="/" />
-    <None Include="../TedToolkit.Orchestration.StateMachine.Analyzer/bin/$(Configuration)/netstandard2.0/TedToolkit.Orchestration.StateMachine.Analyzer.dll"
-          Pack="true"
-          PackagePath="analyzers/dotnet/cs/"
-          Visible="false" />
+    <None Include="@(_TedStateMachineAnalyzerAsset)" Pack="true" PackagePath="analyzers/dotnet/cs/" Visible="false" />
   </ItemGroup>
 
   <ItemGroup>

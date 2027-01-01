@@ -4,7 +4,7 @@ Strongly typed, compile-time orchestration for .NET. The repository contains two
 
 [![Build](https://github.com/TedToolkit/TedToolkit.Orchestration/actions/workflows/build.yml/badge.svg?branch=development)](https://github.com/TedToolkit/TedToolkit.Orchestration/actions/workflows/build.yml)
 
-Both runtime packages include their matching analyzer and source generator. Consumers write declarations; the compiler validates them and emits direct, typed execution code.
+Both runtime packages include their matching analyzer and source generator. The generators use TedToolkit.RoslynHelper at compile time. Consumers write declarations and the compiler validates them and emits direct, typed execution code.
 
 Both packages target .NET Standard 2.0, .NET Standard 2.1, .NET Framework 4.7.2 and 4.8, and .NET 6 through .NET 11.
 
@@ -163,6 +163,17 @@ For each declared trigger the generator supplies:
 - `Try...Async`, which returns `TriggerResult<TState>` for expected rejection;
 - `Can...Async`, which evaluates state and guards without running lifecycle callbacks;
 - constructors for an explicit initial state and, when specified in the attribute, the default state.
+
+### Inspect declared transitions
+
+With C# 12 or later, set `[StateMachine<DoorState>(DoorState.Closed, GenerateTransitionMetadata = true)]` on the example above to expose `DoorMachine.Transitions`. The generator emits a shared read-only list of `TransitionMetadata<DoorState>` with one entry per source and candidate, including fallback routes.
+
+```csharp
+foreach (var route in DoorMachine.Transitions)
+    Console.WriteLine($"{route.Source} --{route.Trigger}--> {route.Destination}");
+```
+
+`Trigger` includes the method's exact name (such as `OpenAsync`). `Guard` names the resolved explicit or convention guard, or is null. `IsFallback` identifies an otherwise route. Reading the list runs no user guards or lifecycle callbacks. Use `Can...Async` to check availability for a particular invocation. Metadata is disabled by default, so existing machines can still declare their own `Transitions` member.
 
 Multiple guarded routes may use synchronous, `Task<bool>`, or `ValueTask<bool>` guards. `OnExit`, `OnEntry`, and `OnEntryFrom` callbacks may return `void`, `Task`, or `ValueTask`. The generated order is guard selection → exit → state commit → `Transitioned` → entry → trigger-specific entry → `TransitionCompleted`.
 

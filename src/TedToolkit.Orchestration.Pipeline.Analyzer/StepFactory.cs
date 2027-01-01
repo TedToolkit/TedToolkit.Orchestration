@@ -75,15 +75,14 @@ internal sealed class StepFactory
     {
         var handle = Result is null
             ? GeneratedCode.Type(compilation.GetTypeByMetadataName(StepSymbols.VOID_BUILDER_NAME)!)
-            : new DataType("global::TedToolkit.Orchestration.Pipeline.StepBuilder<" +
-                TypeName(Result) + ">");
+            : new DataType("global::TedToolkit.Orchestration.Pipeline.StepBuilder").Generic(GeneratedType(Result));
         var method = new Method(Name, new ReturnType(handle)).Public
             .AddRootDescription(Summary("Declares a step and binds its data inputs for the generator."));
         foreach (var parameter in Parameters)
         {
-            var argument = new Parameter(new DataType(
-                "global::TedToolkit.Orchestration.Pipeline.StepArgument<" +
-                TypeName(parameter.Type) + ">"), parameter.Name);
+            var argumentType = new DataType("global::TedToolkit.Orchestration.Pipeline.StepArgument")
+                .Generic(GeneratedType(parameter.Type));
+            var argument = new Parameter(argumentType, parameter.Name);
             method.AddParameter(argument.AddDefault(SimpleNameExpression.Default));
         }
         return method;

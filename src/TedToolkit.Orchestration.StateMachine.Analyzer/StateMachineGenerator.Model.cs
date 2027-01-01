@@ -28,10 +28,6 @@ public sealed partial class StateMachineGenerator
         "EnterConsumerCallback",
     ];
 
-    private static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
-        .WithMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier |
-                                  SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers);
-
     private static bool TryCreateModel(INamedTypeSymbol machine, out MachineModel? model, out string error)
     {
         model = null;
@@ -57,7 +53,7 @@ public sealed partial class StateMachineGenerator
         string? initialState = null;
         var machineAttribute = machineAttributes[0];
         if (machineAttribute.ConstructorArguments.Length == 1 &&
-            !TryStateExpression(machineAttribute.ConstructorArguments[0], stateType, out initialState))
+            !TryStateName(machineAttribute.ConstructorArguments[0], stateType, out initialState))
             return Fail($"the initial state must be a named {stateType.Name} member", out error);
         if (machine.InstanceConstructors.Any(constructor =>
                 !constructor.IsImplicitlyDeclared && constructor.Parameters.Length == 1 &&
@@ -66,6 +62,10 @@ public sealed partial class StateMachineGenerator
         if (initialState is not null && machine.InstanceConstructors.Any(constructor =>
                 !constructor.IsImplicitlyDeclared && constructor.Parameters.Length == 0))
             return Fail("remove the parameterless constructor; the generator supplies it when the StateMachine attribute declares an initial state", out error);
+        var generateMetadata = machineAttribute.NamedArguments.Any(pair =>
+            pair.Key == "GenerateTransitionMetadata" && pair.Value.Value is true);
+        if (generateMetadata && (machine.Name == "Transitions" || machine.GetMembers("Transitions").Length != 0))
+            return Fail("the generated transition metadata reserves the name 'Transitions'", out error);
         foreach (var reservedName in ReservedMemberNames)
             if (machine.GetMembers(reservedName).Length != 0)
                 return Fail($"rename member '{reservedName}'; the generated state machine reserves that name", out error);
@@ -88,7 +88,7 @@ public sealed partial class StateMachineGenerator
             return Fail("declare at least one partial trigger with TransitionTo", out error);
         if (!TryApplyLifecycle(machine, stateType, triggers, out error)) return false;
 
-        model = new MachineModel(machine, stateType, initialState, triggers);
+        model = new MachineModel(machine, stateType, initialState, triggers, generateMetadata);
         return true;
     }
 
@@ -116,7 +116,7 @@ public sealed partial class StateMachineGenerator
         {
             var fallback = attribute.AttributeClass?.ToDisplayString() == OtherwiseAttributeName;
             if (attribute.ConstructorArguments.Length != 2 ||
-                !TryStateExpression(attribute.ConstructorArguments[0], stateType, out var target))
+                !TryStateName(attribute.ConstructorArguments[0], stateType, out var target))
                 return Fail($"trigger '{method.Name}' has a target that is not a named {stateType.Name} member", out error);
             var sources = attribute.ConstructorArguments[1];
             if (sources.Kind != TypedConstantKind.Array || sources.Values.IsDefaultOrEmpty)
@@ -126,14 +126,14 @@ public sealed partial class StateMachineGenerator
                 guardName = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "Guard").Value.Value as string;
             foreach (var source in sources.Values)
             {
-                if (!TryStateExpression(source, stateType, out var sourceExpression))
+                if (!TryStateName(source, stateType, out var sourceName))
                     return Fail($"trigger '{method.Name}' has a source that is not a named {stateType.Name} member", out error);
-                routes.Add(new RouteModel(sourceExpression, target, guardName, fallback));
+                routes.Add(new RouteModel(sourceName, target, guardName, fallback));
             }
         }
 
         var stem = method.Name.EndsWith("Async", StringComparison.Ordinal) ? method.Name.Substring(0, method.Name.Length - 5) : method.Name;
-        GuardModel? convention = null;
+        CallbackModel? convention = null;
         var conventionName = "Can" + stem;
         if (machine.GetMembers(conventionName).OfType<IMethodSymbol>().Any() &&
             !TryResolveGuard(machine, method, conventionName, out convention, out error)) return false;
@@ -169,18 +169,18 @@ public sealed partial class StateMachineGenerator
     }
 
     private static bool TryResolveGuard(INamedTypeSymbol machine, IMethodSymbol trigger, string name,
-        out GuardModel? guard, out string error)
+        out CallbackModel? guard, out string error)
     {
         guard = null;
         error = "";
-        var compatible = new List<GuardModel>();
+        var compatible = new List<CallbackModel>();
         foreach (var method in machine.GetMembers(name).OfType<IMethodSymbol>())
         {
             if (method.IsGenericMethod || method.RefKind != RefKind.None) continue;
             var isAsync = IsValueTaskOfBoolean(method.ReturnType) || IsTaskOfBoolean(method.ReturnType);
             if (!isAsync && method.ReturnType.SpecialType != SpecialType.System_Boolean) continue;
             if (TryBindParameters(trigger, method, out var arguments))
-                compatible.Add(new GuardModel(method, arguments, isAsync));
+                compatible.Add(new CallbackModel(method, arguments, isAsync));
         }
         if (compatible.Count != 1)
             return Fail($"guard '{name}' for trigger '{trigger.Name}' must resolve to one bool, Task<bool>, or ValueTask<bool> method whose parameters bind by name and type", out error);
@@ -242,9 +242,9 @@ public sealed partial class StateMachineGenerator
         var kind = attributeName == OnExitAttributeName ? LifecycleKind.Exit : LifecycleKind.Entry;
         foreach (var state in states.Values)
         {
-            if (!TryStateExpression(state, stateType, out var stateExpression))
+            if (!TryStateName(state, stateType, out var stateName))
                 return Fail($"lifecycle handler '{method.Name}' contains a state that is not a named {stateType.Name} member", out error);
-            declarations.Add(new LifecycleDeclaration(method, kind, stateExpression, null));
+            declarations.Add(new LifecycleDeclaration(method, kind, stateName, null));
         }
         error = "";
         return true;
@@ -255,7 +255,7 @@ public sealed partial class StateMachineGenerator
         out string error)
     {
         if (attribute.ConstructorArguments.Length != 2 ||
-            !TryStateExpression(attribute.ConstructorArguments[0], stateType, out var state) ||
+            !TryStateName(attribute.ConstructorArguments[0], stateType, out var state) ||
             attribute.ConstructorArguments[1] is not { Kind: TypedConstantKind.Array } triggerConstants ||
             triggerConstants.Values.IsDefaultOrEmpty)
             return Fail($"lifecycle handler '{method.Name}' must declare one target state and at least one trigger", out error);
@@ -276,7 +276,7 @@ public sealed partial class StateMachineGenerator
     }
 
     private static bool TryResolveLifecycleAction(IReadOnlyList<LifecycleDeclaration> declarations,
-        LifecycleKind kind, string state, string? triggerName, IMethodSymbol trigger, out ActionModel? action,
+        LifecycleKind kind, string state, string? triggerName, IMethodSymbol trigger, out CallbackModel? action,
         out string error)
     {
         action = null;
@@ -295,7 +295,7 @@ public sealed partial class StateMachineGenerator
     }
 
     private static bool TryCreateLifecycleAction(IMethodSymbol method, IMethodSymbol trigger,
-        out ActionModel? action, out string error)
+        out CallbackModel? action, out string error)
     {
         action = null;
         error = "";
@@ -309,48 +309,47 @@ public sealed partial class StateMachineGenerator
             return Fail($"lifecycle handler '{method.Name}' must return void, Task, or ValueTask", out error);
         if (!TryBindParameters(trigger, method, out var arguments))
             return Fail($"lifecycle handler '{method.Name}' parameters must bind by name and type to trigger '{trigger.Name}'", out error);
-        action = new ActionModel(method, arguments, isAsync);
+        action = new CallbackModel(method, arguments, isAsync);
         return true;
     }
 
     private static bool TryBindParameters(IMethodSymbol trigger, IMethodSymbol target,
-        out IReadOnlyList<string> arguments)
+        out IReadOnlyList<IParameterSymbol?> arguments)
     {
-        var bound = new List<string>();
+        var bound = new List<IParameterSymbol?>();
         foreach (var parameter in target.Parameters)
         {
             if (parameter.RefKind != RefKind.None)
             {
-                arguments = Array.Empty<string>();
+                arguments = Array.Empty<IParameterSymbol?>();
                 return false;
             }
             if (IsCancellationToken(parameter.Type))
             {
-                bound.Add(trigger.Parameters.FirstOrDefault(item => IsCancellationToken(item.Type)) is { } token
-                    ? Identifier(token.Name)
-                    : "default");
+                bound.Add(trigger.Parameters.FirstOrDefault(item => IsCancellationToken(item.Type)));
                 continue;
             }
             var source = trigger.Parameters.FirstOrDefault(item => item.Name == parameter.Name &&
                 SymbolEqualityComparer.IncludeNullability.Equals(item.Type, parameter.Type));
             if (source is null)
             {
-                arguments = Array.Empty<string>();
+                arguments = Array.Empty<IParameterSymbol?>();
                 return false;
             }
-            bound.Add(Identifier(source.Name));
+            bound.Add(source);
         }
         arguments = bound;
         return true;
     }
-    private static bool TryStateExpression(TypedConstant constant, INamedTypeSymbol stateType, out string expression)
+
+    private static bool TryStateName(TypedConstant constant, INamedTypeSymbol stateType, out string name)
     {
-        expression = "";
+        name = "";
         if (!SymbolEqualityComparer.Default.Equals(constant.Type, stateType) || constant.Value is null) return false;
         var field = stateType.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(member =>
             member.HasConstantValue && Equals(member.ConstantValue, constant.Value));
         if (field is null) return false;
-        expression = stateType.ToDisplayString(TypeFormat) + "." + Identifier(field.Name);
+        name = field.Name;
         return true;
     }
 
@@ -383,8 +382,9 @@ public sealed partial class StateMachineGenerator
     private sealed class MachineModel
     {
         internal MachineModel(INamedTypeSymbol machine, INamedTypeSymbol stateType, string? initialState,
-            IReadOnlyList<TriggerModel> triggers)
+            IReadOnlyList<TriggerModel> triggers, bool generateMetadata)
         {
+            GenerateMetadata = generateMetadata;
             Machine = machine;
             StateType = stateType;
             InitialState = initialState;
@@ -394,6 +394,7 @@ public sealed partial class StateMachineGenerator
         internal INamedTypeSymbol Machine { get; }
         internal INamedTypeSymbol StateType { get; }
         internal string? InitialState { get; }
+        internal bool GenerateMetadata { get; }
         internal IReadOnlyList<TriggerModel> Triggers { get; }
     }
 
@@ -427,24 +428,17 @@ public sealed partial class StateMachineGenerator
         internal string Target { get; }
         internal string? GuardName { get; }
         internal bool IsFallback { get; }
-        internal GuardModel? Guard { get; set; }
-        internal ActionModel? ExitAction { get; set; }
-        internal ActionModel? EntryAction { get; set; }
-        internal ActionModel? EntryFromAction { get; set; }
+        internal CallbackModel? Guard { get; set; }
+        internal CallbackModel? ExitAction { get; set; }
+        internal CallbackModel? EntryAction { get; set; }
+        internal CallbackModel? EntryFromAction { get; set; }
     }
 
-    private sealed class GuardModel
+    private sealed class CallbackModel(IMethodSymbol method, IReadOnlyList<IParameterSymbol?> arguments, bool isAsync)
     {
-        internal GuardModel(IMethodSymbol method, IReadOnlyList<string> arguments, bool isAsync)
-        {
-            Method = method;
-            Arguments = arguments;
-            IsAsync = isAsync;
-        }
-
-        internal IMethodSymbol Method { get; }
-        internal IReadOnlyList<string> Arguments { get; }
-        internal bool IsAsync { get; }
+        internal IMethodSymbol Method { get; } = method;
+        internal IReadOnlyList<IParameterSymbol?> Arguments { get; } = arguments;
+        internal bool IsAsync { get; } = isAsync;
     }
 
     private enum LifecycleKind
@@ -469,19 +463,5 @@ public sealed partial class StateMachineGenerator
         internal string State { get; }
         internal string? TriggerName { get; }
         internal bool Matched { get; set; }
-    }
-
-    private sealed class ActionModel
-    {
-        internal ActionModel(IMethodSymbol method, IReadOnlyList<string> arguments, bool isAsync)
-        {
-            Method = method;
-            Arguments = arguments;
-            IsAsync = isAsync;
-        }
-
-        internal IMethodSymbol Method { get; }
-        internal IReadOnlyList<string> Arguments { get; }
-        internal bool IsAsync { get; }
     }
 }
