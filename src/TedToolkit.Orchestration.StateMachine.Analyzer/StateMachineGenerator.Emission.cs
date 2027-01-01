@@ -85,7 +85,7 @@ public sealed partial class StateMachineGenerator
                 declaration.AddMember(CanTransition()).AddMember(EnsureTransition());
                 if (_command is not null) declaration.AddMember(TryGetDestination()).AddMember(GetDestination());
             }
-            if (_command is not null)
+            if (!model.IsGraph && _command is not null)
             {
                 declaration.AddMember(Fire());
                 declaration.AddMember(EnumDispatch(query: false));
@@ -108,16 +108,23 @@ public sealed partial class StateMachineGenerator
 
         private Property Metadata()
         {
-            var routeType = model.IsGraph ? Runtime("TransitionEdge").Generic(_state)
-                : _command is null ? Runtime("TransitionMetadata").Generic(_state)
-                : Runtime("TransitionMetadata").Generic(_state, _command);
+            var routeType = _command is not null ? Runtime("TransitionMetadata").Generic(_state, _command)
+                : Runtime(model.IsGraph ? "TransitionEdge" : "TransitionMetadata").Generic(_state);
             var routes = new CollectionExpression();
             if (model.IsGraph)
+            {
                 foreach (var edge in model.Routes)
-                    routes.AddElement(routeType.New.AddArguments(StateValue(edge.Source), StateValue(edge.Target)));
+                {
+                    var source = StateValue(edge.Source);
+                    var target = StateValue(edge.Target);
+                    routes.AddElement(edge.Command is null ? routeType.New.AddArguments(source, target)
+                        : routeType.New.AddArguments(source, CommandValue(edge.Command), target,
+                            SimpleNameExpression.Null, false.ToLiteral()));
+                }
+            }
             foreach (var trigger in model.Triggers)
             {
-                var key = _command is null ? MethodName(trigger.Method) : CommandValue(trigger);
+                var key = _command is null ? MethodName(trigger.Method) : CommandValue(trigger.Stem);
                 foreach (var route in trigger.Routes)
                 {
                     var item = routeType.New.AddArguments(

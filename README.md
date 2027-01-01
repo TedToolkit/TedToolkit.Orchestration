@@ -172,13 +172,30 @@ public static partial class DoorGraph;
 
 `DoorGraph.CanTransition(from, to)` checks a single declared edge. `EnsureTransition(from, to)` throws `InvalidOperationException` on rejection. A self-transition must be explicit. Set `GenerateTransitionMetadata = true` for a read-only `Transitions` list of `TransitionEdge<DoorState>`. The graph has no triggers, instance state or events.
 
-### Dispatch a command and predict its destination
+For one source with several destinations, use `[TransitionFrom(Phase.Running, Phase.Passed, Phase.Failed)]`. You can mix both directions on one graph. Each source and destination pair must occur only once.
 
-When callers also execute transitions, keep one declaration for dispatch and validation. This alternative door machine accepts an enum directly.
+### Look up a command without executing it
+
+When the caller owns the state, declare only the commands and their direct routes.
 
 ```csharp
 public enum DoorCommand { Open, Close }
 
+[TransitionGraph<DoorState, DoorCommand>]
+[TransitionOn(DoorCommand.Open, DoorState.Open, DoorState.Closed)]
+[TransitionOn(DoorCommand.Close, DoorState.Closed, DoorState.Open)]
+public static partial class DoorCommands;
+```
+
+`DoorCommands.GetDestination(DoorState.Closed, DoorCommand.Open)` returns `DoorState.Open`. An unsupported command throws `TriggerRejectedException` with `NotPermitted`. Use `TryGetDestination(source, command, out var next)` when rejection is expected.
+
+Each source and command selects at most one destination. Several commands may share an edge. `CanTransition` and `EnsureTransition` check the pair across all commands. Set `GenerateTransitionMetadata = true` to enumerate `TransitionMetadata<DoorState, DoorCommand>` entries. This graph generates no `Fire`, instance methods or events. Use an executable machine for guards, callbacks or state changes.
+
+### Dispatch a command and predict its destination
+
+When callers also execute transitions, keep one declaration for dispatch and validation. This alternative door machine uses the `DoorCommand` enum above.
+
+```csharp
 [StateMachine<DoorState, DoorCommand>(DoorState.Closed,
     GenerateTransitionValidation = true, GenerateTransitionMetadata = true)]
 public sealed partial class CommandDoor

@@ -13,7 +13,7 @@ public sealed partial class StateMachineGenerator
 {
     private sealed partial class Emitter
     {
-        private IExpression CommandValue(TriggerModel trigger) => _command!.Type.Sub(Name(trigger.Stem));
+        private IExpression CommandValue(string name) => _command!.Type.Sub(Name(name));
 
         private Method CanTransition()
         {
@@ -52,10 +52,10 @@ public sealed partial class StateMachineGenerator
         {
             var destination = Name("destination");
             var dispatch = new SwitchStatement(Name("trigger"));
-            foreach (var trigger in model.Triggers)
+            foreach (var command in model.Routes.GroupBy(route => route.Command!, StringComparer.Ordinal))
             {
-                var section = new SwitchSection().AddLabel(new SwitchLabel(CommandValue(trigger)));
-                foreach (var group in trigger.Routes.GroupBy(route => route.Target, StringComparer.Ordinal))
+                var section = new SwitchSection().AddLabel(new SwitchLabel(CommandValue(command.Key)));
+                foreach (var group in command.GroupBy(route => route.Target, StringComparer.Ordinal))
                 {
                     var match = group.Select(route => (IExpression)Name("source").EqualTo(StateValue(route.Source)))
                         .Aggregate((left, right) => left.Or(right));
@@ -110,7 +110,7 @@ public sealed partial class StateMachineGenerator
             {
                 IExpression call = Name(query ? trigger.CanName : trigger.TryName).Invoke();
                 if (trigger.IsAsync) call = call.ConfigureAwait(false).Await();
-                dispatch.AddSection(new SwitchSection().AddLabel(new SwitchLabel(CommandValue(trigger)))
+                dispatch.AddSection(new SwitchSection().AddLabel(new SwitchLabel(CommandValue(trigger.Stem)))
                     .AddStatement(call.Return));
             }
 
