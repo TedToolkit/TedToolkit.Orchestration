@@ -15,6 +15,11 @@ public static class Program
             .BuildServiceProvider();
 
         var result = new Root.ConfigurationPipeline(services).Execute(40);
+        var route = OrderMachine.Transitions.Single();
+        if (route.Source != OrderState.Draft || route.Destination != OrderState.Completed ||
+            route.Trigger != nameof(OrderMachine.CompleteAsync))
+            throw new InvalidOperationException("Package consumer received unexpected transition metadata.");
+
         var machine = new OrderMachine();
         await machine.CompleteAsync();
         if (result.Inner.Adjusted != 42 || machine.State != OrderState.Completed)
@@ -51,7 +56,7 @@ internal static class PackageSteps
 public static partial class Inner
 {
     [Pipeline]
-    public static void Configuration(StepGraph steps, int value)
+    public static void Configure(StepGraph steps, int value)
     {
         var adjusted = steps.AddOffset(value).WithDisplayName("Package leaf");
     }
@@ -62,7 +67,7 @@ public static partial class Root
     [Pipeline]
     public static void Configuration(StepGraph steps, int value)
     {
-        var inner = steps.Inner(value);
+        var inner = steps.Configure(value);
     }
 }
 
@@ -72,7 +77,7 @@ public enum OrderState
     Completed,
 }
 
-[StateMachine<OrderState>(OrderState.Draft)]
+[StateMachine<OrderState>(OrderState.Draft, GenerateTransitionMetadata = true)]
 public sealed partial class OrderMachine
 {
     [TransitionTo(OrderState.Completed, OrderState.Draft)]

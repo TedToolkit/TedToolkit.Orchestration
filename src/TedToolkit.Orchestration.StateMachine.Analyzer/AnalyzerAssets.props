@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <_TedStateMachineAnalyzerOutput>$(MSBuildThisFileDirectory)bin/$(Configuration)/netstandard2.0/</_TedStateMachineAnalyzerOutput>
+  </PropertyGroup>
+  <ItemGroup>
+    <_TedStateMachineAnalyzerDependency Include="$(_TedStateMachineAnalyzerOutput)TedToolkit.RoslynHelper.dll" />
+    <_TedStateMachineAnalyzerDependency Include="$(_TedStateMachineAnalyzerOutput)ZString.dll" />
+    <_TedStateMachineAnalyzerDependency Include="$(_TedStateMachineAnalyzerOutput)System.Memory.dll" />
+    <_TedStateMachineAnalyzerAsset Include="$(_TedStateMachineAnalyzerOutput)TedToolkit.Orchestration.StateMachine.Analyzer.dll" />
+    <_TedStateMachineAnalyzerAsset Include="@(_TedStateMachineAnalyzerDependency)" />
+    <Analyzer Include="@(_TedStateMachineAnalyzerDependency)" />
+  </ItemGroup>
+</Project>

@@ -15,4 +15,5 @@
                       ReferenceOutputAssembly="false"
                       PrivateAssets="all" />
   </ItemGroup>
+  <Import Project="../../src/TedToolkit.Orchestration.StateMachine.Analyzer/AnalyzerAssets.props" />
 </Project>

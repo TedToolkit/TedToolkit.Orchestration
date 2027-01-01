@@ -80,7 +80,7 @@ try {
     Assert-Package $pipelinePackage 'TedToolkit.Orchestration.Pipeline' @(
         'TedToolkit.Orchestration.Pipeline.Analyzer.dll', 'TedToolkit.RoslynHelper.dll', 'ZString.dll', 'System.Memory.dll')
     Assert-Package $stateMachinePackage 'TedToolkit.Orchestration.StateMachine' @(
-        'TedToolkit.Orchestration.StateMachine.Analyzer.dll')
+        'TedToolkit.Orchestration.StateMachine.Analyzer.dll', 'TedToolkit.RoslynHelper.dll', 'ZString.dll', 'System.Memory.dll')
 
     $initType = 'System.Runtime.CompilerServices.IsExternalInit'
     $requiredTypes = @(
@@ -122,18 +122,20 @@ try {
         $pe = [System.Reflection.PortableExecutable.PEReader]::new($stream)
         try {
             $metadata = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
-            $configurationNames = @(
-                foreach ($handle in $metadata.MethodDefinitions) {
-                    $name = $metadata.GetString($metadata.GetMethodDefinition($handle).Name)
-                    if ($name -in 'Configuration', 'Configure') { $name }
+            # Generated execution overloads share the declaration names. Only the
+            # compile-time declarations and factories take a StepGraph.
+            foreach ($handle in $metadata.TypeReferences) {
+                $type = $metadata.GetTypeReference($handle)
+                if ($metadata.GetString($type.Namespace) -eq 'TedToolkit.Orchestration.Pipeline' -and
+                    $metadata.GetString($type.Name) -eq 'StepGraph') {
+                    throw 'Trimmed package consumer still references the compile-time StepGraph.'
                 }
-                foreach ($handle in $metadata.MemberReferences) {
-                    $name = $metadata.GetString($metadata.GetMemberReference($handle).Name)
-                    if ($name -in 'Configuration', 'Configure') { $name }
+            }
+            foreach ($handle in $metadata.AssemblyReferences) {
+                $name = $metadata.GetString($metadata.GetAssemblyReference($handle).Name)
+                if ($name -in 'TedToolkit.RoslynHelper', 'ZString') {
+                    throw "Trimmed package consumer references analyzer dependency $name."
                 }
-            )
-            if ($configurationNames.Count -ne 0) {
-                throw "Trimmed metadata still contains Configuration/Configure: $($configurationNames -join ', ')."
             }
         }
         finally { $pe.Dispose() }

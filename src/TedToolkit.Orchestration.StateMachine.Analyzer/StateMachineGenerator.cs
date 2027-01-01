@@ -1,9 +1,9 @@
 using System.Linq;
-using System.Text;
 
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
+
+using TedToolkit.RoslynHelper;
 
 namespace TedToolkit.Orchestration.StateMachine.Analyzer;
 
@@ -32,6 +32,6 @@ public sealed partial class StateMachineGenerator : IIncrementalGenerator
             return;
         }
 
-        context.AddSource(HintName(machine), SourceText.From(Emit(model!), Encoding.UTF8));
+        new Emitter(model!).Compose().Generate(context, machine.FullName.ToHintNameKeepDot() + ".StateMachine");
     }
 }

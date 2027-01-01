@@ -6,6 +6,9 @@ namespace TedToolkit.Orchestration.StateMachine;
 public sealed class StateMachineAttribute<TState> : Attribute
     where TState : struct, Enum
 {
+    /// <summary>Gets or sets whether to generate a static read-only Transitions list on the machine.</summary>
+    public bool GenerateTransitionMetadata { get; set; }
+
     /// <summary>Initializes the attribute without declaring a default initial state.</summary>
     public StateMachineAttribute()
     {
