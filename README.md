@@ -191,10 +191,35 @@ public sealed partial class CommandDoor
 }
 ```
 
-- `CommandDoor.TryGetDestination(DoorState.Closed, DoorCommand.Open, out var next)` predicts the next state. The validation flag also enables `CanTransition` and `EnsureTransition` on either machine attribute. These static checks need no metadata and raise no events. The compiler rejects guards, fallback routes and lifecycle hooks when static validation is requested.
+- `CommandDoor.TryGetDestination(DoorState.Closed, DoorCommand.Open, out var next)` predicts the next state. Use `CommandDoor.GetDestination(source, command)` to return it directly or throw `TriggerRejectedException` with `NotPermitted`. The validation flag also enables `CanTransition` and `EnsureTransition` on either machine attribute. These static checks need no metadata and raise no events. The compiler rejects guards, enum conditions, fallback routes and lifecycle hooks when static validation is requested.
 - `new CommandDoor().TryFire(DoorCommand.Open)` executes the trigger. The generator maps each parameterless trigger to its enum member by name, stripping a trailing `Async`. Machines may share a larger enum. Commands without a trigger on this machine return `false` from `CanFire`, produce `NotPermitted` from `TryFire` and throw `TriggerRejectedException` from `Fire`. If any trigger returns `ValueTask`, the enum API uses `CanFireAsync`, `TryFireAsync` and `FireAsync`.
 - A `public partial void Open()` trigger generates synchronous `CanOpen()` and `TryOpen()` companions. All its guards and callbacks must be synchronous. For a guard, use a distinct method name such as `Guard = nameof(IsUnlocked)` because `CanOpen` is generated. Direct triggers on `[StateMachine<TState>]` can also take arguments.
 - `CommandDoor.Transitions` contains `TransitionMetadata<DoorState, DoorCommand>` with enum trigger values. No parsing of method names is needed at runtime.
+
+### Select a destination from an enum argument
+
+Use `TransitionWhen` for guards that compare an enum argument with a constant.
+
+```csharp
+public enum Stage { Downloading, Ready, Available, Failed }
+public enum Outcome { Verified, Unavailable, Error }
+
+[StateMachine<Stage>(Stage.Downloading)]
+public sealed partial class Download
+{
+    [TransitionWhen(Stage.Ready, Stage.Downloading, Outcome.Verified)]
+    [TransitionWhen(Stage.Available, Stage.Downloading, Outcome.Unavailable)]
+    [TransitionOtherwiseTo(Stage.Failed, Stage.Downloading)]
+    public partial void Finish(Outcome outcome);
+}
+```
+
+```csharp
+var download = new Download();
+download.Finish(Outcome.Unavailable); // enters Stage.Available
+```
+
+`TransitionWhen(destination, source, value)` requires a single enum argument, optionally followed by a cancellation token. Use distinct named values per source. Numeric aliases count as duplicates. Cases may share a fallback. Keep method guards and enum cases separate for each source. Without a fallback an unmatched value yields `GuardRejected`.
 
 ### Inspect declared transitions
 
@@ -205,7 +230,7 @@ foreach (var route in DoorMachine.Transitions)
     Console.WriteLine($"{route.Source} --{route.Trigger}--> {route.Destination}");
 ```
 
-`Trigger` includes the method's exact name (such as `OpenAsync`). `Guard` names the resolved explicit or convention guard, or is null. `IsFallback` identifies an otherwise route. Reading the list runs no user guards or lifecycle callbacks. Use `Can...Async` to check availability for a particular invocation. Metadata is disabled by default, so existing machines can still declare their own `Transitions` member.
+`Trigger` includes the method's exact name (such as `OpenAsync`). `Guard` names the resolved explicit or convention guard, or is null. `When` holds the enum constant for a `TransitionWhen` case, or null. `IsFallback` identifies an otherwise route. Reading the list runs no user guards or lifecycle callbacks. Use `Can...Async` to check availability for a particular invocation. Metadata is disabled by default, so existing machines can still declare their own `Transitions` member.
 
 For a `ValueTask` trigger, multiple guarded routes may use synchronous, `Task<bool>`, or `ValueTask<bool>` guards. `OnExit`, `OnEntry`, and `OnEntryFrom` callbacks may return `void`, `Task`, or `ValueTask`. The generated order is guard selection → exit → state commit → `Transitioned` → entry → trigger-specific entry → `TransitionCompleted`.
 

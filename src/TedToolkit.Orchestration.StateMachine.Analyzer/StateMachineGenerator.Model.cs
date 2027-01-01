@@ -11,6 +11,7 @@ namespace TedToolkit.Orchestration.StateMachine.Analyzer;
 public sealed partial class StateMachineGenerator
 {
     private const string TransitionAttributeName = "TedToolkit.Orchestration.StateMachine.TransitionToAttribute";
+    private const string WhenAttributeName = RuntimeNamespace + ".TransitionWhenAttribute";
     private const string OtherwiseAttributeName = "TedToolkit.Orchestration.StateMachine.TransitionOtherwiseToAttribute";
     private const string OnEntryAttributeName = "TedToolkit.Orchestration.StateMachine.OnEntryAttribute";
     private const string OnEntryFromAttributeName = "TedToolkit.Orchestration.StateMachine.OnEntryFromAttribute";
@@ -62,10 +63,10 @@ public sealed partial class StateMachineGenerator
             if (classRoutes.Length == 0)
                 return Fail("declare at least one class-level TransitionTo on a transition graph", out error);
             if (machine.GetMembers().OfType<IMethodSymbol>().SelectMany(method => method.GetAttributes()).Any(item =>
-                item.AttributeClass?.ToDisplayString() is TransitionAttributeName or OtherwiseAttributeName or
+                item.AttributeClass?.ToDisplayString() is TransitionAttributeName or WhenAttributeName or OtherwiseAttributeName or
                     OnEntryAttributeName or OnEntryFromAttributeName or OnExitAttributeName))
                 return Fail("a transition graph cannot declare trigger methods or lifecycle handlers", out error);
-            if (!TryReadRoutes(classRoutes, stateType, "transition graph", out var edges, out error)) return false;
+            if (!TryReadRoutes(classRoutes, stateType, null, out var edges, out error)) return false;
             if (edges.GroupBy(edge => (edge.Source, edge.Target)).Any(group => group.Count() > 1))
                 return Fail("a transition graph cannot repeat a source and destination pair", out error);
             model = new MachineModel(machine, stateType, null, [], metadata, validation, null, edges);
@@ -90,7 +91,7 @@ public sealed partial class StateMachineGenerator
         foreach (var method in machine.GetMembers().OfType<IMethodSymbol>())
         {
             var routeAttributes = method.GetAttributes().Where(attribute =>
-                attribute.AttributeClass?.ToDisplayString() is TransitionAttributeName or OtherwiseAttributeName).ToArray();
+                attribute.AttributeClass?.ToDisplayString() is TransitionAttributeName or WhenAttributeName or OtherwiseAttributeName).ToArray();
             if (routeAttributes.Length == 0) continue;
             if (!TryCreateTrigger(machine, stateType, method, routeAttributes, out var trigger, out error)) return false;
             if (!stems.Add(trigger!.Stem))
@@ -98,7 +99,7 @@ public sealed partial class StateMachineGenerator
             triggers.Add(trigger);
         }
         if (triggers.Count == 0)
-            return Fail("declare at least one partial trigger with TransitionTo", out error);
+            return Fail("declare at least one partial trigger with TransitionTo or TransitionWhen", out error);
         if (!TryApplyLifecycle(machine, stateType, triggers, out error)) return false;
 
         model = new MachineModel(machine, stateType, initialState, triggers, metadata, validation, triggerType, null);
@@ -116,11 +117,11 @@ public sealed partial class StateMachineGenerator
         if (model.GenerateValidation)
         {
             if (model.Routes.Any(route => route.GuardName is not null || route.Guard is not null ||
-                    route.IsFallback || route.HasHandler))
-                return Fail("static transition validation cannot bypass guards, fallback routes or lifecycle handlers", out error);
+                    route.When is not null || route.IsFallback || route.HasHandler))
+                return Fail("static transition validation cannot bypass guards, TransitionWhen, fallback routes or lifecycle handlers", out error);
             if (Conflicts("CanTransition") || Conflicts("EnsureTransition") ||
-                model.TriggerType is not null && Conflicts("TryGetDestination"))
-                return Fail("rename members that collide with CanTransition, EnsureTransition or TryGetDestination", out error);
+                model.TriggerType is not null && (Conflicts("TryGetDestination") || Conflicts("GetDestination")))
+                return Fail("rename members that collide with CanTransition, EnsureTransition, GetDestination or TryGetDestination", out error);
         }
 
         if (!model.IsGraph)
@@ -177,7 +178,7 @@ public sealed partial class StateMachineGenerator
         if (method.Parameters.Any(parameter => parameter.HasExplicitDefaultValue && !IsCancellationToken(parameter.Type)))
             return Fail($"trigger '{method.Name}' only supports a default value on its final CancellationToken", out error);
 
-        if (!TryReadRoutes(attributes, stateType, $"trigger '{method.Name}'", out var routes, out error)) return false;
+        if (!TryReadRoutes(attributes, stateType, method, out var routes, out error)) return false;
         var stem = method.Name.EndsWith("Async", StringComparison.Ordinal) ? method.Name.Substring(0, method.Name.Length - 5) : method.Name;
         CallbackModel? convention = null;
         var conventionName = "Can" + stem;
@@ -196,6 +197,14 @@ public sealed partial class StateMachineGenerator
                 return Fail($"trigger '{method.Name}' has more than one otherwise transition from {group.Key}", out error);
             if (candidates.Length == 0)
                 return Fail($"trigger '{method.Name}' has an otherwise transition without a guarded candidate from {group.Key}", out error);
+            if (candidates.Any(route => route.When is not null))
+            {
+                if (convention is not null || candidates.Any(route => route.When is null))
+                    return Fail($"trigger '{method.Name}' cannot mix TransitionWhen with other candidates or a convention guard from {group.Key}", out error);
+                if (candidates.Select(route => route.When).Distinct().Count() != candidates.Length)
+                    return Fail($"trigger '{method.Name}' has duplicate TransitionWhen values from {group.Key}", out error);
+                continue;
+            }
             if (candidates.Length == 1 && candidates[0].GuardName is null && convention is not null)
                 candidates[0].Guard = convention;
             if (candidates.Length > 1 && candidates.Any(route => route.GuardName is null))
@@ -210,25 +219,39 @@ public sealed partial class StateMachineGenerator
             route.Guard = guard;
         }
 
-        if (routes.GroupBy(route => (route.Source, route.Target, route.IsFallback, route.GuardName)).Any(group => group.Count() > 1))
+        if (routes.GroupBy(route => (route.Source, route.Target, route.IsFallback, route.GuardName, route.When)).Any(group => group.Count() > 1))
             return Fail($"trigger '{method.Name}' declares the same transition more than once", out error);
 
         trigger = new TriggerModel(method, stem, routes);
         return true;
     }
 
-    private static bool TryReadRoutes(AttributeData[] attributes, INamedTypeSymbol stateType, string owner,
+    private static bool TryReadRoutes(AttributeData[] attributes, INamedTypeSymbol stateType, IMethodSymbol? trigger,
         out List<RouteModel> routes, out string error)
     {
+        var owner = trigger is null ? "transition graph" : $"trigger '{trigger.Name}'";
         error = "";
         routes = new List<RouteModel>();
         foreach (var attribute in attributes)
         {
-            var fallback = attribute.AttributeClass?.ToDisplayString() == OtherwiseAttributeName;
-            if (attribute.ConstructorArguments.Length != 2 ||
-                !TryStateName(attribute.ConstructorArguments[0], stateType, out var target))
+            var kind = attribute.AttributeClass?.ToDisplayString();
+            var fallback = kind == OtherwiseAttributeName;
+            var args = attribute.ConstructorArguments;
+            if (args.Length != (kind == WhenAttributeName ? 3 : 2) || !TryStateName(args[0], stateType, out var target))
                 return Fail($"{owner} has a target that is not a named {stateType.Name} member", out error);
-            var sources = attribute.ConstructorArguments[1];
+            if (kind == WhenAttributeName)
+            {
+                if (!TryStateName(args[1], stateType, out var from))
+                    return Fail($"{owner} has a source that is not a named {stateType.Name} member", out error);
+                if (trigger is null || trigger.Parameters.Length is < 1 or > 2 ||
+                    trigger.Parameters.Length == 2 && !IsCancellationToken(trigger.Parameters[1].Type) ||
+                    trigger.Parameters[0].Type is not INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType ||
+                    !TryStateName(args[2], enumType, out var value))
+                    return Fail($"{owner} requires one enum parameter and a matching named TransitionWhen value", out error);
+                routes.Add(new RouteModel(from, target, null, false) { When = value });
+                continue;
+            }
+            var sources = args[1];
             if (sources.Kind != TypedConstantKind.Array || sources.Values.IsDefaultOrEmpty)
                 return Fail($"{owner} must declare at least one source state", out error);
             string? guardName = null;
@@ -496,6 +519,7 @@ public sealed partial class StateMachineGenerator
 
         internal string Source { get; }
         internal string Target { get; }
+        internal string? When { get; set; }
         internal string? GuardName { get; }
         internal bool IsFallback { get; }
         internal CallbackModel? Guard { get; set; }
