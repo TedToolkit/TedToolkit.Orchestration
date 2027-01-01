@@ -23,11 +23,17 @@ public static class Program
         OrderGraph.EnsureTransition(OrderState.Draft, OrderState.Completed);
         var typed = new TypedOrder(OrderState.Draft);
         if (!TypedOrder.TryGetDestination(typed.State, OrderCommand.Complete, out var target) ||
-            target != OrderState.Completed || TypedOrder.Transitions.Single().Trigger != OrderCommand.Complete)
+            target != OrderState.Completed || TypedOrder.GetDestination(typed.State, OrderCommand.Complete) != target ||
+            TypedOrder.Transitions.Single().Trigger != OrderCommand.Complete)
             throw new InvalidOperationException("Typed route lookup failed.");
         typed.Fire(OrderCommand.Complete);
         if (typed.State != target || typed.CanFire(OrderCommand.Complete))
             throw new InvalidOperationException("Synchronous enum dispatch failed.");
+
+        var approval = new Approval(OrderState.Draft);
+        if (approval.CanMoveTo(target, Decision.Defer) || !approval.TryMoveTo(target, Decision.Accept).Succeeded ||
+            approval.State != target || Approval.Transitions[0].When is not Decision.Accept)
+            throw new InvalidOperationException("Conditional destination dispatch failed.");
 
         var machine = new OrderMachine();
         await machine.CompleteAsync();
@@ -104,4 +110,14 @@ public sealed partial class TypedOrder
 {
     [TransitionTo(OrderState.Completed, OrderState.Draft)]
     public partial void Complete();
+}
+
+public enum Decision { Accept, Defer }
+
+[StateMachine<OrderState>(GenerateMoveTo = true, GenerateTransitionMetadata = true)]
+public sealed partial class Approval
+{
+    [TransitionWhen(OrderState.Completed, OrderState.Draft, Decision.Accept)]
+    [TransitionOtherwiseTo(OrderState.Draft, OrderState.Draft)]
+    public partial void Decide(Decision decision);
 }

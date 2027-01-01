@@ -83,7 +83,7 @@ public sealed partial class StateMachineGenerator
             if (model.GenerateValidation)
             {
                 declaration.AddMember(CanTransition()).AddMember(EnsureTransition());
-                if (_command is not null) declaration.AddMember(TryGetDestination());
+                if (_command is not null) declaration.AddMember(TryGetDestination()).AddMember(GetDestination());
             }
             if (_command is not null)
             {
@@ -91,12 +91,14 @@ public sealed partial class StateMachineGenerator
                 declaration.AddMember(EnumDispatch(query: false));
                 declaration.AddMember(EnumDispatch(query: true));
             }
+            if (model.GenerateMoveTo)
+                declaration.AddMember(MoveTo()).AddMember(MoveDispatch(query: false)).AddMember(MoveDispatch(query: true));
             if (model.GenerateMetadata) declaration.AddMember(Metadata());
             foreach (var trigger in model.Triggers)
             {
                 declaration.AddMember(StrictTrigger(trigger));
-                declaration.AddMember(Dispatch(trigger, query: false));
-                declaration.AddMember(Dispatch(trigger, query: true));
+                AddDispatch(declaration, trigger, query: false);
+                AddDispatch(declaration, trigger, query: true);
             }
 
             if (machine.ContainingNamespace.IsGlobalNamespace)
@@ -120,10 +122,12 @@ public sealed partial class StateMachineGenerator
                 var key = _command is null ? MethodName(trigger.Method) : CommandValue(trigger);
                 foreach (var route in trigger.Routes)
                 {
-                    routes.AddElement(routeType.New.AddArguments(
+                    var item = routeType.New.AddArguments(
                         StateValue(route.Source), key, StateValue(route.Target),
                         route.Guard is null ? SimpleNameExpression.Null : MethodName(route.Guard.Method),
-                        route.IsFallback.ToLiteral()));
+                        route.IsFallback.ToLiteral());
+                    if (route.When is not null) item.AddVariable("When", CaseValue(trigger, route));
+                    routes.AddElement(item);
                 }
             }
 
@@ -169,11 +173,28 @@ public sealed partial class StateMachineGenerator
                         result.Sub("Source"), result.Sub("Rejection").SuppressNullableWarning().Sub("Value")).Throw));
         }
 
-        private Method Dispatch(TriggerModel trigger, bool query)
+        private static IExpression CaseValue(TriggerModel trigger, RouteModel route) =>
+            SymbolType(trigger.Method.Parameters[0].Type).Type.Sub(Name(route.When!));
+
+        private void AddDispatch(TypeDeclaration declaration, TriggerModel trigger, bool query)
         {
             var result = query ? DataType.Bool : _result;
-            var method = TriggerMethod(trigger, query ? trigger.CanName : trigger.TryName,
-                trigger.IsAsync ? DataType.ValueTaskOf(result) : result, partial: false);
+            var name = query ? trigger.CanName : trigger.TryName;
+            var returnType = trigger.IsAsync ? DataType.ValueTaskOf(result) : result;
+            var method = TriggerMethod(trigger, name, returnType, partial: false);
+            declaration.AddMember(method);
+            var filter = trigger.FilterDestination;
+            if (filter)
+            {
+                // Both entry points select the route once, before any exit handler or state write.
+                var call = Name("__" + name).Invoke(SimpleNameExpression.Null)
+                    .AddArguments(trigger.Method.Parameters.Select(p => Name(p.Name)).ToArray());
+                method.IsAsync = false;
+                method.AddStatement(call.Return);
+                method = TriggerMethod(trigger, "__" + name, returnType, partial: false).Private;
+                method.Parameters.Insert(0, Parameter(SymbolType(model.StateType).Null, "__destination"));
+                declaration.AddMember(method);
+            }
             if (!query)
                 method.AddStatement(Name("IsConsumerCallbackActive").If.AddStatement(
                     Runtime("ReentrantTriggerException").New.AddArguments(MethodName(trigger.Method), Name("State")).Throw));
@@ -182,7 +203,7 @@ public sealed partial class StateMachineGenerator
             if (trigger.HasGuards)
             {
                 method.AddStatement(new VariableExpression(DataType.Var, "__matches").AddDefault(0.ToLiteral()));
-                if (!query)
+                if (!query || filter)
                     method.AddStatement(new VariableExpression(DataType.Var, "__target").AddDefault(Name("__source")));
             }
 
@@ -191,57 +212,76 @@ public sealed partial class StateMachineGenerator
             {
                 var section = new SwitchSection().AddLabel(new SwitchLabel(StateValue(group.Key)));
                 var candidates = group.Where(route => !route.IsFallback).ToArray();
-                if (candidates.Length == 1 && candidates[0].Guard is null)
+                var fallback = group.SingleOrDefault(route => route.IsFallback);
+                if (candidates[0].When is not null)
                 {
-                    if (query) section.AddStatement(true.ToLiteral().Return);
-                    else Transition(section, candidates[0]);
+                    var cases = new SwitchStatement(Name(trigger.Method.Parameters[0].Name));
+                    foreach (var route in candidates)
+                    {
+                        var branch = new SwitchSection().AddLabel(new SwitchLabel(CaseValue(trigger, route)));
+                        Accept(branch, route, query, filter);
+                        cases.AddSection(branch);
+                    }
+                    section.AddStatement(cases);
+                    Otherwise(section, fallback, query, filter);
                 }
+                else if (candidates[0].Guard is null)
+                    Accept(section, candidates[0], query, filter);
                 else
-                {
-                    GuardedRoutes(section, trigger, candidates, group.SingleOrDefault(route => route.IsFallback), query);
-                }
+                    GuardedRoutes(section, trigger, candidates, fallback, query, filter);
                 dispatch.AddSection(section);
             }
 
             dispatch.AddSection(new SwitchSection().AddLabel(new SwitchLabel())
                 .AddStatement(query ? false.ToLiteral().Return : Rejected("NotPermitted")));
-            return method.AddStatement(dispatch);
+            method.AddStatement(dispatch);
         }
 
         private ReturnStatement Rejected(string reason) =>
             _result.Type.Sub("Rejected").Invoke(Name("__source"), Runtime("TriggerRejection").Type.Sub(reason)).Return;
 
         private void GuardedRoutes(SwitchSection section, TriggerModel trigger, RouteModel[] candidates,
-            RouteModel? fallback, bool query)
+            RouteModel? fallback, bool query, bool filter)
         {
             var matches = Name("__matches");
             foreach (var candidate in candidates)
             {
                 var accepted = Callback(candidate.Guard!).If
                     .AddStatement(matches.PostIncrement());
-                if (!query) accepted.AddStatement(Name("__target").Assign(StateValue(candidate.Target)));
+                if (!query || filter) accepted.AddStatement(Name("__target").Assign(StateValue(candidate.Target)));
                 section.AddStatement(Name("EnterConsumerCallback").Invoke().Using.AddStatement(accepted));
             }
             section.AddStatement(matches.GreaterThan(1.ToLiteral()).If.AddStatement(
                 Runtime("AmbiguousTransitionException").New.AddArguments(MethodName(trigger.Method), Name("__source")).Throw));
 
-            if (query)
-            {
-                section.AddStatement(fallback is null ? matches.EqualTo(1.ToLiteral()).Return : true.ToLiteral().Return);
-                return;
-            }
-
             var selected = matches.EqualTo(1.ToLiteral()).If;
-            Transition(selected, candidates[0], candidates);
+            Accept(selected, candidates[0], query, filter, candidates);
             section.AddStatement(selected);
-            if (fallback is null) section.AddStatement(Rejected("GuardRejected"));
-            else Transition(section, fallback);
+            Otherwise(section, fallback, query, filter);
         }
 
-        private void Transition(IStatementOwner body, RouteModel route, RouteModel[]? candidates = null)
+        private void Otherwise(IStatementOwner body, RouteModel? fallback, bool query, bool filter)
+        {
+            if (fallback is null) body.AddStatement(query ? false.ToLiteral().Return : Rejected("GuardRejected"));
+            else Accept(body, fallback, query, filter);
+        }
+
+        private void Accept(IStatementOwner body, RouteModel route, bool query, bool filter, RouteModel[]? candidates = null)
         {
             var source = Name("__source");
             var target = candidates is null ? StateValue(route.Target) : Name("__target");
+            if (filter)
+            {
+                var requested = Name("__destination");
+                var mismatch = requested.Sub("HasValue").And(requested.NotEqualTo(target));
+                body.AddStatement(mismatch.If.AddStatement(query ? false.ToLiteral().Return : Rejected("GuardRejected")));
+            }
+            if (query)
+            {
+                body.AddStatement(true.ToLiteral().Return);
+                return;
+            }
+
             AddAction(body, route.ExitAction);
             body.AddStatement(Name("State").Assign(target));
             body.AddStatement(Name("RaiseTransitioned").Invoke(source, target));
