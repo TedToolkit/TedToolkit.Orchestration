@@ -11,7 +11,7 @@ using TedToolkit.Orchestration.StateMachine.Analyzer;
 
 namespace TedToolkit.Orchestration.StateMachine.Tests;
 
-public class StateMachineGeneratorTests
+public partial class StateMachineGeneratorTests
 {
     private const string Imports = """
         using System;

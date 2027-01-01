@@ -1,7 +1,7 @@
 namespace TedToolkit.Orchestration.StateMachine;
 
-/// <summary>Allows the attributed trigger to transition from one or more source states to a target state.</summary>
-[AttributeUsage(AttributeTargets.Method, AllowMultiple = true, Inherited = false)]
+/// <summary>Declares a route for a trigger method or a static transition graph.</summary>
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 public sealed class TransitionToAttribute : Attribute
 {
     /// <summary>Creates a transition declaration.</summary>
