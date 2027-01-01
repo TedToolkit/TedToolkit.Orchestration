@@ -6,11 +6,12 @@ public enum TriggerRejection
     /// <summary>The current state does not declare this trigger.</summary>
     NotPermitted,
 
-    /// <summary>The current state declares this trigger, but none of its guards accepted it.</summary>
+    /// <summary>The trigger exists, but no guard or enum case matched and no fallback was available.</summary>
     GuardRejected,
 }
 
 /// <summary>Describes the result of attempting a generated trigger without throwing for an expected rejection.</summary>
+/// <remarks>Errors from guards, lifecycle handlers and event subscribers still propagate to the caller.</remarks>
 /// <typeparam name="TState">The state enum.</typeparam>
 public readonly record struct TriggerResult<TState>
     where TState : struct, Enum

@@ -1,6 +1,11 @@
 namespace TedToolkit.Orchestration.StateMachine;
 
-/// <summary>Stores the current state for a generated state machine.</summary>
+/// <summary>Holds the current state and publishes transitions for a generated machine.</summary>
+/// <remarks>
+/// Construction sets the initial state silently. Serialize access when sharing an instance.
+/// Guards, lifecycle handlers and event subscribers may query availability, but triggering
+/// another transition on the same instance from a callback throws <see cref="ReentrantTriggerException"/>.
+/// </remarks>
 /// <typeparam name="TState">The state enum.</typeparam>
 public class StateMachine<TState>
     where TState : struct, Enum
@@ -22,10 +27,10 @@ public class StateMachine<TState>
         protected set => _state = value;
     }
 
-    /// <summary>Occurs after the state is committed and before entry handlers run.</summary>
+    /// <summary>Occurs after the state changes and before entry. If a subscriber throws, the new state remains active and entry is skipped.</summary>
     public event StateTransitionEventHandler<TState>? Transitioned;
 
-    /// <summary>Occurs after all entry handlers complete successfully.</summary>
+    /// <summary>Occurs after all entry handlers succeed. Rejected triggers and capability checks raise neither transition event.</summary>
     public event StateTransitionEventHandler<TState>? TransitionCompleted;
 
     /// <summary>Publishes a committed transition before entry handlers run.</summary>

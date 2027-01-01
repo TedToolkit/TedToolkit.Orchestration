@@ -3,7 +3,7 @@
 <!-- change-format: 3 -->
 <!-- workflow-profile: standard -->
 <!-- change-kind: maintenance -->
-<!-- change-status: draft -->
+<!-- change-status: superseded -->
 <!-- delivery-shape: single -->
 
 - Priority: P1
@@ -13,7 +13,7 @@
 <!-- section: goal-rationale -->
 ## Goal and rationale
 
-Turn the already approved StateMachine direction into a durable product baseline that future changes can consume without relying on an originating conversation. The StateMachine architecture record currently names no applicable product intent, and the existing design-principles record is formally scoped only to Pipeline.
+The [consolidated product intent](../../product/README.md), [StateMachine principles](../../principles/README.md#applying-the-principles-to-statemachine) and [architecture](../../architecture/state-machine-system.md) now cover this proposal. The original brief below is historical.
 
 <!-- section: scope -->
 ## Scope and non-goals

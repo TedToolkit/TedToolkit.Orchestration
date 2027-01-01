@@ -19,6 +19,6 @@ public sealed class TransitionToAttribute : Attribute
     /// <summary>Gets the permitted source states.</summary>
     public IReadOnlyList<object> SourceStates { get; }
 
-    /// <summary>Gets or sets the optional guard method name for this candidate transition.</summary>
+    /// <summary>Names the predicate evaluated on each query and attempt. Keep it free of side effects.</summary>
     public string? Guard { get; set; }
 }

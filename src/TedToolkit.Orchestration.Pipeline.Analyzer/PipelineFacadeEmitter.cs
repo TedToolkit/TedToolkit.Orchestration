@@ -53,14 +53,14 @@ internal static class PipelineFacadeEmitter
     private static TypeDeclaration CreateFacade(IMethodSymbol method, bool requiresServices)
     {
         var facade = new TypeDeclaration(NameStem(method, out _) + "Pipeline", TypeDeclarationType.CLASS)
-            .Sealed.AddRootDescription(Summary("Provides a reusable root execution facade for this Step."));
+            .Sealed.AddRootDescription(Summary("Runs the declared pipeline with the inputs supplied to each invocation."));
         _ = method.ContainingType.DeclaredAccessibility == Accessibility.Public &&
             method.DeclaredAccessibility == Accessibility.Public ? facade.Public : facade.Internal;
         if (requiresServices)
         {
             facade.AddMember(new Field(typeof(IServiceProvider), "_services").Private.Readonly);
             facade.AddMember(new Constructor().Public
-                .AddRootDescription(Summary("Creates a root facade using the supplied service provider."))
+                .AddRootDescription(Summary("Uses the supplied provider for every invocation. Keep its scope alive until all invocations finish."))
                 .AddParameter(new Parameter(typeof(IServiceProvider), "services"))
                 .AddStatement(Call(
                     "global::TedToolkit.Orchestration.Pipeline.CompilerServices.PipelineExecutionSupport.ThrowIfNull",
@@ -69,7 +69,7 @@ internal static class PipelineFacadeEmitter
         }
         else
             facade.AddMember(new Constructor().Public
-                .AddRootDescription(Summary("Creates a root execution facade.")));
+                .AddRootDescription(Summary("Creates an executor for a pipeline that needs no service provider.")));
         return facade;
     }
 
@@ -82,7 +82,9 @@ internal static class PipelineFacadeEmitter
         var method = new Method(
             "Execute" + (asynchronous ? "Async" : ""),
             new ReturnType(returnType)).Public.AddRootDescription(
-                Summary("Executes the root Step and returns its result."));
+                Summary(factory.Result is null
+                    ? "Runs the root step to completion."
+                    : "Runs the root step and returns its value."));
         method.IsAsync = asynchronous;
         AddDataParameters(method, factory.Parameters);
         var token = factory.Callable.Parameters.Single(StepSymbols.IsCancellationToken);

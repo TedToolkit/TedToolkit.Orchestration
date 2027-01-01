@@ -3,8 +3,8 @@
 - Status: Active
 - Owner: library maintainers
 - Scope and system boundary: the StateMachine runtime package, bundled analyzer/source generator, generated consumer partial classes, consumer state enums, guards, and caller-owned machine instances
-- Applicable product intent: None; the state-machine product direction was approved directly by the owner in the originating Codex task
-- Governing principles: P8 in `docs/principles/README.md` directly governs both Pipeline and StateMachine; its other compile-time, inspectability, pay-for-use, and reject-unsupported directions remain architectural precedent here
+- [Product intent and boundaries](../product/README.md)
+- [Design principles for StateMachine](../principles/README.md#applying-the-principles-to-statemachine)
 - Related ADRs: None
 - Approval source: the user approved the analyzer-first enum-state design, Attribute-marked lifecycle hooks, mixed synchronous, `Task`, and `ValueTask` guards and hooks, constructor-supplied initial state with an optional Attribute-declared default, fail-fast same-instance trigger reentry protection, caller-owned concurrency, custom public transition events with Stateless timing, and inline lifecycle calls while retaining asynchronous `ValueTask` triggers on 2026-09-05
 
@@ -24,7 +24,10 @@ Static validation uses generated comparisons over the same routes. `GenerateTran
 
 `TransitionWhen` binds an enum parameter to named constants and emits a switch in the source branch. Aliases of a value map to the same case. Duplicate values or mixing enum cases with method guards or unconditional candidates on the same source fail compilation. The optional metadata exposes the matched constant in `When` while keeping the existing five positional fields.
 
-A static partial class with `[TransitionGraph<TState>]` and class-level `TransitionTo` declarations shares the route reader and static validation emitter. It has no runtime base, constructors or trigger methods. Duplicate edges are invalid. Optional metadata exposes only `TransitionEdge<TState>` pairs.
+Static graphs share the route reader and the same validation and lookup emitters as executable machines. They have no instance state, trigger methods, lifecycle callbacks or events. Metadata is optional and never drives dispatch.
+
+- `[TransitionGraph<TState>]` accepts `TransitionTo(destination, sources...)` and `TransitionFrom(source, destinations...)`. Both expand to direct edges in declaration order. Duplicate pairs are invalid, including duplicates across the two forms. Metadata contains `TransitionEdge<TState>` values.
+- `[TransitionGraph<TState, TTrigger>]` accepts `TransitionOn(command, destination, sources...)`. Each source and command must select exactly one target when declared. Enum aliases count as the same value. Different commands may share an edge. `CanTransition` checks whether any command permits the pair. Use `TryGetDestination` or `GetDestination` to check a specific command. Metadata preserves every command as a `TransitionMetadata<TState, TTrigger>` value.
 
 Optional lifecycle behavior is attached directly to arbitrary consumer methods with `OnExit(state)`, `OnEntry(state)`, and `OnEntryFrom(state, nameof(trigger))`. The analyzer resolves the named trigger to its declared method and requires that it can enter the attributed state. A hook returns `void`, `Task`, or `ValueTask`; guards return `bool`, `Task<bool>`, or `ValueTask<bool>`. These forms may be mixed and are invoked directly or awaited in declaration order; `async void` is rejected. Hook parameters bind to trigger parameters by exact name and type, while `CancellationToken` is supplied from the trigger or as `default`. The generated execution order is guard selection, source exit, state commit, target entry, then trigger-specific target entry. Exit failure leaves the source state unchanged. Entry failure propagates after the target is committed; the library does not imply rollback of state or external side effects. Capability queries execute only state and guard checks.
 
@@ -34,13 +37,13 @@ The runtime base owns one private callback-depth counter. `EnterConsumerCallback
 
 The protected setter exists only as the cross-assembly seam used by generated derived classes. Consumer assignments to `State` bypass transition lifecycle and are rejected by the analyzer. The generator also rejects consumer members that hide the base state/events/raisers or collide with generated constructors and Trigger companion methods. These ownership checks remain compile-time-only and add no runtime dispatch.
 
-Dependency direction is one-way: consumer declarations depend on runtime attributes; the analyzer reads consumer symbols and emits code into the consumer compilation; generated code depends on the runtime base and result/exception contracts. The runtime does not depend on analyzer implementation and does not discover declarations at runtime.
+Dependency direction is one-way: consumer declarations depend on runtime attributes; the analyzer reads consumer symbols and emits code into the consumer compilation; generated graphs use direct comparisons and the requested contracts. Executable machines also depend on the runtime base. The runtime does not depend on analyzer implementation and does not discover declarations at runtime.
 
 ## Constraints for change design
 
 - Preserve enum value state as the runtime identity unless a separately approved persistence and compatibility design replaces it.
 - Keep route topology, state type, guard binding, generated names, and unsupported declaration rejection as compile-time concerns.
-- Generated inheritance must remain additive through a partial declaration; source generation must not require consumers to write or maintain the generic base relationship.
+- For executable machines, generated inheritance must remain additive through a partial declaration; source generation must not require consumers to write or maintain the generic base relationship.
 - Keep trigger methods on the Machine and read current state for each invocation; do not expose state-specific runtime handles.
 - Reserve the inherited state, event, and event-raiser names plus generated constructor and Trigger companion signatures. When the Attribute declares an initial state, also reserve the parameterless constructor. Reject consumer writes to `State`; every observable transition must flow through a generated Trigger.
 - Guards may be synchronous, `Task`-based, or `ValueTask`-based, are evaluated on every query or trigger, and must be treated as side-effect-free consumer predicates. Runtime ambiguity detection remains required because arbitrary guard exclusivity cannot be proven statically.

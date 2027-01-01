@@ -1,6 +1,6 @@
 namespace TedToolkit.Orchestration.StateMachine;
 
-/// <summary>Marks a method that runs whenever a transition enters one of the specified states.</summary>
+/// <summary>Runs after the destination is committed and before any trigger-specific entry handler. Failure leaves the destination active.</summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = true, Inherited = false)]
 public sealed class OnEntryAttribute : Attribute
 {

@@ -14,14 +14,14 @@ public sealed partial class StateMachineGenerator : IIncrementalGenerator
     private const string RuntimeNamespace = "TedToolkit.Orchestration.StateMachine";
     internal const string MachineAttributeName = RuntimeNamespace + ".StateMachineAttribute`1";
     internal const string TypedAttributeName = RuntimeNamespace + ".StateMachineAttribute`2";
-    private const string GraphAttributeName = RuntimeNamespace + ".TransitionGraphAttribute`1";
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         Register(context, MachineAttributeName);
         Register(context, TypedAttributeName);
-        Register(context, GraphAttributeName);
+        Register(context, RuntimeNamespace + ".TransitionGraphAttribute`1");
+        Register(context, RuntimeNamespace + ".TransitionGraphAttribute`2");
     }
 
     private static void Register(IncrementalGeneratorInitializationContext context, string attributeName)
@@ -34,7 +34,7 @@ public sealed partial class StateMachineGenerator : IIncrementalGenerator
     }
 
     private static bool IsMachineAttribute(AttributeData attribute) =>
-        attribute.AttributeClass is { MetadataName: "StateMachineAttribute`1" or "StateMachineAttribute`2" or "TransitionGraphAttribute`1" } type
+        attribute.AttributeClass is { Name: "StateMachineAttribute" or "TransitionGraphAttribute", Arity: 1 or 2 } type
         && type.ContainingNamespace.ToDisplayString() == RuntimeNamespace;
 
     private static void Generate(SourceProductionContext context, INamedTypeSymbol machine, AttributeData attribute)

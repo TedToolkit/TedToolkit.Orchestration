@@ -1,6 +1,6 @@
 namespace TedToolkit.Orchestration.StateMachine;
 
-/// <summary>Marks a method that runs when a state is entered through one of the specified triggers.</summary>
+/// <summary>Runs after general entry and before TransitionCompleted, only for the specified trigger methods.</summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = true, Inherited = false)]
 public sealed class OnEntryFromAttribute : Attribute
 {

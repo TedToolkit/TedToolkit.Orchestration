@@ -26,6 +26,9 @@ public static class Program
             target != OrderState.Completed || TypedOrder.GetDestination(typed.State, OrderCommand.Complete) != target ||
             TypedOrder.Transitions.Single().Trigger != OrderCommand.Complete)
             throw new InvalidOperationException("Typed route lookup failed.");
+        if (OrderCommands.GetDestination(typed.State, OrderCommand.Complete) != target ||
+            OrderCommands.Transitions.Single() != TypedOrder.Transitions.Single())
+            throw new InvalidOperationException("Static and executable command routes disagree.");
         typed.Fire(OrderCommand.Complete);
         if (typed.State != target || typed.CanFire(OrderCommand.Complete))
             throw new InvalidOperationException("Synchronous enum dispatch failed.");
@@ -103,8 +106,12 @@ public sealed partial class OrderMachine
 public enum OrderCommand { Complete }
 
 [TransitionGraph<OrderState>]
-[TransitionTo(OrderState.Completed, OrderState.Draft)]
+[TransitionFrom(OrderState.Draft, OrderState.Completed)]
 public static partial class OrderGraph;
+
+[TransitionGraph<OrderState, OrderCommand>(GenerateTransitionMetadata = true)]
+[TransitionOn(OrderCommand.Complete, OrderState.Completed, OrderState.Draft)]
+public static partial class OrderCommands;
 
 [StateMachine<OrderState, OrderCommand>(GenerateTransitionValidation = true, GenerateTransitionMetadata = true)]
 public sealed partial class TypedOrder
