@@ -20,6 +20,15 @@ public static class Program
             route.Trigger != nameof(OrderMachine.CompleteAsync))
             throw new InvalidOperationException("Package consumer received unexpected transition metadata.");
 
+        OrderGraph.EnsureTransition(OrderState.Draft, OrderState.Completed);
+        var typed = new TypedOrder(OrderState.Draft);
+        if (!TypedOrder.TryGetDestination(typed.State, OrderCommand.Complete, out var target) ||
+            target != OrderState.Completed || TypedOrder.Transitions.Single().Trigger != OrderCommand.Complete)
+            throw new InvalidOperationException("Typed route lookup failed.");
+        typed.Fire(OrderCommand.Complete);
+        if (typed.State != target || typed.CanFire(OrderCommand.Complete))
+            throw new InvalidOperationException("Synchronous enum dispatch failed.");
+
         var machine = new OrderMachine();
         await machine.CompleteAsync();
         if (result.Inner.Adjusted != 42 || machine.State != OrderState.Completed)
@@ -82,4 +91,17 @@ public sealed partial class OrderMachine
 {
     [TransitionTo(OrderState.Completed, OrderState.Draft)]
     public partial ValueTask CompleteAsync();
+}
+
+public enum OrderCommand { Complete }
+
+[TransitionGraph<OrderState>]
+[TransitionTo(OrderState.Completed, OrderState.Draft)]
+public static partial class OrderGraph;
+
+[StateMachine<OrderState, OrderCommand>(GenerateTransitionValidation = true, GenerateTransitionMetadata = true)]
+public sealed partial class TypedOrder
+{
+    [TransitionTo(OrderState.Completed, OrderState.Draft)]
+    public partial void Complete();
 }

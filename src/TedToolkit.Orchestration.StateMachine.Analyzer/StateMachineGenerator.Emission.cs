@@ -14,8 +14,9 @@ namespace TedToolkit.Orchestration.StateMachine.Analyzer;
 
 public sealed partial class StateMachineGenerator
 {
-    private sealed class Emitter(MachineModel model)
+    private sealed partial class Emitter(MachineModel model)
     {
+        private readonly DataType? _command = model.TriggerType is null ? null : SymbolType(model.TriggerType);
         private readonly DataType _state = SymbolType(model.StateType);
         private readonly DataType _result = Runtime("TriggerResult").Generic(SymbolType(model.StateType));
 
@@ -64,16 +65,32 @@ public sealed partial class StateMachineGenerator
             file.DisableWarnings = false;
             file.NullableContext = NullableContextOptions.Enable;
             var machine = model.Machine;
-            var declaration = Class(machine.Name).Sealed.Partial
-                .AddBaseType(Runtime("StateMachine").Generic(_state))
-                .AddMember(Constructor().Public
-                    .AddParameter(Parameter(_state, "initialState"))
-                    .AddInitializer(new ConstructorInitializer(isBase: true).AddArgument(Name("initialState"))));
+            var declaration = Class(machine.Name).Partial;
             _ = machine.DeclaredAccessibility == Microsoft.CodeAnalysis.Accessibility.Public
                 ? declaration.Public : declaration.Internal;
-            if (model.InitialState is { } initial)
-                declaration.AddMember(Constructor().Public
-                    .AddInitializer(new ConstructorInitializer(isBase: false).AddArgument(StateValue(initial))));
+            if (model.IsGraph)
+                declaration.IsStatic = true;
+            else
+            {
+                declaration.Sealed.AddBaseType(Runtime("StateMachine").Generic(_state))
+                    .AddMember(Constructor().Public
+                        .AddParameter(Parameter(_state, "initialState"))
+                        .AddInitializer(new ConstructorInitializer(isBase: true).AddArgument(Name("initialState"))));
+                if (model.InitialState is { } initial)
+                    declaration.AddMember(Constructor().Public
+                        .AddInitializer(new ConstructorInitializer(isBase: false).AddArgument(StateValue(initial))));
+            }
+            if (model.GenerateValidation)
+            {
+                declaration.AddMember(CanTransition()).AddMember(EnsureTransition());
+                if (_command is not null) declaration.AddMember(TryGetDestination());
+            }
+            if (_command is not null)
+            {
+                declaration.AddMember(Fire());
+                declaration.AddMember(EnumDispatch(query: false));
+                declaration.AddMember(EnumDispatch(query: true));
+            }
             if (model.GenerateMetadata) declaration.AddMember(Metadata());
             foreach (var trigger in model.Triggers)
             {
@@ -91,14 +108,20 @@ public sealed partial class StateMachineGenerator
 
         private Property Metadata()
         {
-            var routeType = Runtime("TransitionMetadata").Generic(_state);
+            var routeType = model.IsGraph ? Runtime("TransitionEdge").Generic(_state)
+                : _command is null ? Runtime("TransitionMetadata").Generic(_state)
+                : Runtime("TransitionMetadata").Generic(_state, _command);
             var routes = new CollectionExpression();
+            if (model.IsGraph)
+                foreach (var edge in model.Routes)
+                    routes.AddElement(routeType.New.AddArguments(StateValue(edge.Source), StateValue(edge.Target)));
             foreach (var trigger in model.Triggers)
             {
+                var key = _command is null ? MethodName(trigger.Method) : CommandValue(trigger);
                 foreach (var route in trigger.Routes)
                 {
                     routes.AddElement(routeType.New.AddArguments(
-                        StateValue(route.Source), MethodName(trigger.Method), StateValue(route.Target),
+                        StateValue(route.Source), key, StateValue(route.Target),
                         route.Guard is null ? SimpleNameExpression.Null : MethodName(route.Guard.Method),
                         route.IsFallback.ToLiteral()));
                 }
@@ -107,14 +130,15 @@ public sealed partial class StateMachineGenerator
             return Property(DataType.FromType(typeof(IReadOnlyList<>)).Generic(routeType), "Transitions")
                 .Public.Static
                 .AddRootDescription(new DescriptionSummary(
-                    new DescriptionText("Gets all declared routes, including guarded and fallback candidates.")))
+                    new DescriptionText("Gets all declared routes without executing a transition.")))
                 .AddAccessor(new Accessor(AccessorType.GET))
                 .AddDefault(DataType.FromType(typeof(Array)).Type.Sub("AsReadOnly").Generic(routeType).Invoke(routes));
         }
 
         private static Method TriggerMethod(TriggerModel trigger, string name, DataType returnType, bool partial)
         {
-            var method = Method(name, ReturnType(returnType)).Public.Async;
+            var method = Method(name, ReturnType(returnType)).Public;
+            method.IsAsync = trigger.IsAsync;
             method.IsPartial = partial;
             foreach (var symbol in trigger.Method.Parameters)
             {
@@ -130,25 +154,32 @@ public sealed partial class StateMachineGenerator
         private static Method StrictTrigger(TriggerModel trigger)
         {
             var arguments = trigger.Method.Parameters.Select(parameter => Name(parameter.Name)).ToArray();
+            var method = TriggerMethod(trigger, trigger.Method.Name,
+                trigger.IsAsync ? DataType.ValueTask : DataType.Void, partial: true);
+            return Strict(method, Name(trigger.TryName).Invoke(arguments), MethodName(trigger.Method));
+        }
+
+        private static Method Strict(Method method, IExpression attempt, IExpression triggerName)
+        {
             var result = Name("__result");
-            var attempt = Name(trigger.TryName).Invoke(arguments).ConfigureAwait(false).Await();
-            return TriggerMethod(trigger, trigger.Method.Name, DataType.ValueTask, partial: true)
-                .AddStatement(new VariableExpression(DataType.Var, "__result").AddDefault(attempt))
+            if (method.IsAsync) attempt = attempt.ConfigureAwait(false).Await();
+            return method.AddStatement(new VariableExpression(DataType.Var, "__result").AddDefault(attempt))
                 .AddStatement(result.Sub("Succeeded").Not.If.AddStatement(
-                    Runtime("TriggerRejectedException").New.AddArguments(MethodName(trigger.Method),
+                    Runtime("TriggerRejectedException").New.AddArguments(triggerName,
                         result.Sub("Source"), result.Sub("Rejection").SuppressNullableWarning().Sub("Value")).Throw));
         }
 
         private Method Dispatch(TriggerModel trigger, bool query)
         {
+            var result = query ? DataType.Bool : _result;
             var method = TriggerMethod(trigger, query ? trigger.CanName : trigger.TryName,
-                DataType.ValueTaskOf(query ? DataType.Bool : _result), partial: false);
+                trigger.IsAsync ? DataType.ValueTaskOf(result) : result, partial: false);
             if (!query)
                 method.AddStatement(Name("IsConsumerCallbackActive").If.AddStatement(
                     Runtime("ReentrantTriggerException").New.AddArguments(MethodName(trigger.Method), Name("State")).Throw));
 
             method.AddStatement(new VariableExpression(DataType.Var, "__source").AddDefault(Name("State")));
-            if (trigger.Routes.Any(route => route.Guard is not null))
+            if (trigger.HasGuards)
             {
                 method.AddStatement(new VariableExpression(DataType.Var, "__matches").AddDefault(0.ToLiteral()));
                 if (!query)

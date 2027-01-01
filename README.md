@@ -157,12 +157,44 @@ public sealed partial class DoorMachine
 }
 ```
 
-For each declared trigger the generator supplies:
+The strict trigger throws `TriggerRejectedException` when no route is accepted. Use `TryOpenAsync` for a `TriggerResult<DoorState>` or `CanOpenAsync` to evaluate availability without running lifecycle callbacks. Every machine accepts an explicit initial state. An attribute-supplied state also enables a parameterless constructor.
 
-- the strict trigger, which throws `TriggerRejectedException` when no route is accepted;
-- `Try...Async`, which returns `TriggerResult<TState>` for expected rejection;
-- `Can...Async`, which evaluates state and guards without running lifecycle callbacks;
-- constructors for an explicit initial state and, when specified in the attribute, the default state.
+### Check a state change without creating a machine
+
+For snapshot validation, declare only the allowed pairs. Each `TransitionTo` lists the destination first, followed by its sources.
+
+```csharp
+[TransitionGraph<DoorState>]
+[TransitionTo(DoorState.Open, DoorState.Closed)]
+[TransitionTo(DoorState.Closed, DoorState.Open)]
+public static partial class DoorGraph;
+```
+
+`DoorGraph.CanTransition(from, to)` checks a single declared edge. `EnsureTransition(from, to)` throws `InvalidOperationException` on rejection. A self-transition must be explicit. Set `GenerateTransitionMetadata = true` for a read-only `Transitions` list of `TransitionEdge<DoorState>`. The graph has no triggers, instance state or events.
+
+### Dispatch a command and predict its destination
+
+When callers also execute transitions, keep one declaration for dispatch and validation. This alternative door machine accepts an enum directly.
+
+```csharp
+public enum DoorCommand { Open, Close }
+
+[StateMachine<DoorState, DoorCommand>(DoorState.Closed,
+    GenerateTransitionValidation = true, GenerateTransitionMetadata = true)]
+public sealed partial class CommandDoor
+{
+    [TransitionTo(DoorState.Open, DoorState.Closed)]
+    public partial void Open();
+
+    [TransitionTo(DoorState.Closed, DoorState.Open)]
+    public partial void Close();
+}
+```
+
+- `CommandDoor.TryGetDestination(DoorState.Closed, DoorCommand.Open, out var next)` predicts the next state. The validation flag also enables `CanTransition` and `EnsureTransition` on either machine attribute. These static checks need no metadata and raise no events. The compiler rejects guards, fallback routes and lifecycle hooks when static validation is requested.
+- `new CommandDoor().TryFire(DoorCommand.Open)` executes the trigger. The generator maps each parameterless trigger to its enum member by name, stripping a trailing `Async`. Machines may share a larger enum. Commands without a trigger on this machine return `false` from `CanFire`, produce `NotPermitted` from `TryFire` and throw `TriggerRejectedException` from `Fire`. If any trigger returns `ValueTask`, the enum API uses `CanFireAsync`, `TryFireAsync` and `FireAsync`.
+- A `public partial void Open()` trigger generates synchronous `CanOpen()` and `TryOpen()` companions. All its guards and callbacks must be synchronous. For a guard, use a distinct method name such as `Guard = nameof(IsUnlocked)` because `CanOpen` is generated. Direct triggers on `[StateMachine<TState>]` can also take arguments.
+- `CommandDoor.Transitions` contains `TransitionMetadata<DoorState, DoorCommand>` with enum trigger values. No parsing of method names is needed at runtime.
 
 ### Inspect declared transitions
 
@@ -175,7 +207,7 @@ foreach (var route in DoorMachine.Transitions)
 
 `Trigger` includes the method's exact name (such as `OpenAsync`). `Guard` names the resolved explicit or convention guard, or is null. `IsFallback` identifies an otherwise route. Reading the list runs no user guards or lifecycle callbacks. Use `Can...Async` to check availability for a particular invocation. Metadata is disabled by default, so existing machines can still declare their own `Transitions` member.
 
-Multiple guarded routes may use synchronous, `Task<bool>`, or `ValueTask<bool>` guards. `OnExit`, `OnEntry`, and `OnEntryFrom` callbacks may return `void`, `Task`, or `ValueTask`. The generated order is guard selection → exit → state commit → `Transitioned` → entry → trigger-specific entry → `TransitionCompleted`.
+For a `ValueTask` trigger, multiple guarded routes may use synchronous, `Task<bool>`, or `ValueTask<bool>` guards. `OnExit`, `OnEntry`, and `OnEntryFrom` callbacks may return `void`, `Task`, or `ValueTask`. The generated order is guard selection → exit → state commit → `Transitioned` → entry → trigger-specific entry → `TransitionCompleted`.
 
 StateMachine is intentionally not a concurrency controller. It rejects same-instance trigger reentry from guards, callbacks, and event handlers, but callers still own synchronization when sharing an instance across concurrent operations. Read the [StateMachine architecture](docs/architecture/state-machine-system.md) for rejection, failure, lifecycle, and ownership semantics.
 
