@@ -77,7 +77,7 @@ internal sealed class StepFactory
             ? GeneratedCode.Type(compilation.GetTypeByMetadataName(StepSymbols.VOID_BUILDER_NAME)!)
             : new DataType("global::TedToolkit.Orchestration.Pipeline.StepBuilder").Generic(GeneratedType(Result));
         var method = new Method(Name, new ReturnType(handle)).Public
-            .AddRootDescription(Summary("Declares a step and binds its data inputs for the generator."));
+            .AddRootDescription(Summary("Registers this step in the graph. Passing an upstream result adds a dependency on that step."));
         foreach (var parameter in Parameters)
         {
             var argumentType = new DataType("global::TedToolkit.Orchestration.Pipeline.StepArgument")

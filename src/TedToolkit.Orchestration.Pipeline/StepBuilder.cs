@@ -14,17 +14,17 @@ public readonly struct StepBuilder
     /// <returns>This declaration marker.</returns>
     public StepBuilder DependsOn<TDependency>(StepBuilder<TDependency> dependency) => default;
 
-    /// <summary>Sets the retry count for this node.</summary>
+    /// <summary>Sets how many additional attempts may follow the first failure. Retrying a composite repeats its child graph.</summary>
     /// <param name="retryCount">A nonnegative compile-time constant.</param>
     /// <returns>This declaration marker.</returns>
     public StepBuilder WithRetry(int retryCount) => default;
 
-    /// <summary>Sets the timeout in milliseconds for this node.</summary>
+    /// <summary>Requests cancellation when an attempt exceeds its time limit. The step must observe the token to stop promptly.</summary>
     /// <param name="milliseconds">A positive compile-time constant, or -1 for infinite.</param>
     /// <returns>This declaration marker.</returns>
     public StepBuilder WithTimeout(int milliseconds) => default;
 
-    /// <summary>Overrides the display name supplied to this node.</summary>
+    /// <summary>Replaces the segment for this node in the display path used for logging.</summary>
     /// <param name="displayName">A nonempty compile-time constant.</param>
     /// <returns>This declaration marker.</returns>
     public StepBuilder WithDisplayName(string displayName) => default;
@@ -45,17 +45,17 @@ public readonly struct StepBuilder<TResult>
     /// <returns>This declaration marker.</returns>
     public StepBuilder<TResult> DependsOn<TDependency>(StepBuilder<TDependency> dependency) => default;
 
-    /// <summary>Sets the retry count for this node.</summary>
+    /// <summary>Sets how many additional attempts may follow the first failure. Retrying a composite repeats its child graph.</summary>
     /// <param name="retryCount">A nonnegative compile-time constant.</param>
     /// <returns>This declaration marker.</returns>
     public StepBuilder<TResult> WithRetry(int retryCount) => default;
 
-    /// <summary>Sets the timeout in milliseconds for this node.</summary>
+    /// <summary>Requests cancellation when an attempt exceeds its time limit. The step must observe the token to stop promptly.</summary>
     /// <param name="milliseconds">A positive compile-time constant, or -1 for infinite.</param>
     /// <returns>This declaration marker.</returns>
     public StepBuilder<TResult> WithTimeout(int milliseconds) => default;
 
-    /// <summary>Overrides the display name supplied to this node.</summary>
+    /// <summary>Replaces the segment for this node in the display path used for logging.</summary>
     /// <param name="displayName">A nonempty compile-time constant.</param>
     /// <returns>This declaration marker.</returns>
     public StepBuilder<TResult> WithDisplayName(string displayName) => default;

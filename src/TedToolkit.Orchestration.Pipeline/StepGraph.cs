@@ -1,4 +1,4 @@
 namespace TedToolkit.Orchestration.Pipeline;
 
-/// <summary>An empty compile-time receiver used only to declare a Composite Step graph.</summary>
+/// <summary>Use as the first parameter of a static method to declare a composite. Run the generated executor to perform the work.</summary>
 public readonly struct StepGraph;

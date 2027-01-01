@@ -20,6 +20,12 @@ public sealed partial class StateMachineGenerator
         private readonly DataType _state = SymbolType(model.StateType);
         private readonly DataType _result = Runtime("TriggerResult").Generic(SymbolType(model.StateType));
 
+        private static DescriptionSummary Summary(string text) => new(new DescriptionText(text));
+
+        private static DescriptionSummary DispatchSummary(bool query) => Summary(query
+            ? "Checks the current state and guards without changing state or running lifecycle handlers."
+            : "Attempts the transition and reports expected rejection. Exceptions from callbacks still propagate.");
+
         private static DataType Runtime(string name) =>
             new("global::TedToolkit.Orchestration.StateMachine".ToSimpleName().Sub(name));
 
@@ -85,7 +91,7 @@ public sealed partial class StateMachineGenerator
                 declaration.AddMember(CanTransition()).AddMember(EnsureTransition());
                 if (_command is not null) declaration.AddMember(TryGetDestination()).AddMember(GetDestination());
             }
-            if (_command is not null)
+            if (!model.IsGraph && _command is not null)
             {
                 declaration.AddMember(Fire());
                 declaration.AddMember(EnumDispatch(query: false));
@@ -108,16 +114,23 @@ public sealed partial class StateMachineGenerator
 
         private Property Metadata()
         {
-            var routeType = model.IsGraph ? Runtime("TransitionEdge").Generic(_state)
-                : _command is null ? Runtime("TransitionMetadata").Generic(_state)
-                : Runtime("TransitionMetadata").Generic(_state, _command);
+            var routeType = _command is not null ? Runtime("TransitionMetadata").Generic(_state, _command)
+                : Runtime(model.IsGraph ? "TransitionEdge" : "TransitionMetadata").Generic(_state);
             var routes = new CollectionExpression();
             if (model.IsGraph)
+            {
                 foreach (var edge in model.Routes)
-                    routes.AddElement(routeType.New.AddArguments(StateValue(edge.Source), StateValue(edge.Target)));
+                {
+                    var source = StateValue(edge.Source);
+                    var target = StateValue(edge.Target);
+                    routes.AddElement(edge.Command is null ? routeType.New.AddArguments(source, target)
+                        : routeType.New.AddArguments(source, CommandValue(edge.Command), target,
+                            SimpleNameExpression.Null, false.ToLiteral()));
+                }
+            }
             foreach (var trigger in model.Triggers)
             {
-                var key = _command is null ? MethodName(trigger.Method) : CommandValue(trigger);
+                var key = _command is null ? MethodName(trigger.Method) : CommandValue(trigger.Stem);
                 foreach (var route in trigger.Routes)
                 {
                     var item = routeType.New.AddArguments(
@@ -131,8 +144,7 @@ public sealed partial class StateMachineGenerator
 
             return Property(DataType.FromType(typeof(IReadOnlyList<>)).Generic(routeType), "Transitions")
                 .Public.Static
-                .AddRootDescription(new DescriptionSummary(
-                    new DescriptionText("Gets all declared routes without executing a transition.")))
+                .AddRootDescription(Summary("Lists declared routes without evaluating guards or changing state."))
                 .AddAccessor(new Accessor(AccessorType.GET))
                 .AddDefault(DataType.FromType(typeof(Array)).Type.Sub("AsReadOnly").Generic(routeType).Invoke(routes));
         }
@@ -178,7 +190,8 @@ public sealed partial class StateMachineGenerator
         {
             var result = query ? DataType.Bool : _result;
             var method = TriggerMethod(trigger, query ? trigger.CanName : trigger.TryName,
-                trigger.IsAsync ? DataType.ValueTaskOf(result) : result, partial: false);
+                trigger.IsAsync ? DataType.ValueTaskOf(result) : result, partial: false)
+                .AddRootDescription(DispatchSummary(query));
             if (!query)
                 method.AddStatement(Name("IsConsumerCallbackActive").If.AddStatement(
                     Runtime("ReentrantTriggerException").New.AddArguments(MethodName(trigger.Method), Name("State")).Throw));

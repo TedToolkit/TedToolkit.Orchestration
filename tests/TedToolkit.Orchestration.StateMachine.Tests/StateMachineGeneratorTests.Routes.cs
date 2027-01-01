@@ -3,6 +3,77 @@ namespace TedToolkit.Orchestration.StateMachine.Tests;
 public partial class StateMachineGeneratorTests
 {
     [Test]
+    public async Task StaticCommandsSharePairChecksAndEmitNoInstanceDispatch()
+    {
+        var run = await Compile<Func<bool>>("""
+            public enum Phase { Draft = -2, Queued = 7, Done = 99 }
+            public enum Command { @new = 3, Retry = 8, Other = 42 }
+
+            [TransitionGraph<Phase, Command>(GenerateTransitionMetadata = true)]
+            [TransitionOn(Command.@new, Phase.Queued, Phase.Draft, Phase.Done)]
+            [TransitionOn(Command.@new, Phase.Done, Phase.Queued)]
+            [TransitionOn(Command.Retry, Phase.Queued, Phase.Done)]
+            public static partial class Graph;
+
+            public static class Scenario
+            {
+                public static bool Run()
+                {
+                    if (Graph.Transitions.Count != 4 || Graph.Transitions[1].Source != Phase.Done
+                        || Graph.Transitions[2].Destination != Phase.Done) return false;
+                    foreach (var route in Graph.Transitions)
+                    {
+                        Graph.EnsureTransition(route.Source, route.Destination);
+                        if (Graph.GetDestination(route.Source, route.Trigger) != route.Destination ||
+                            route.Guard != null || route.IsFallback) return false;
+                    }
+                    if (Graph.TryGetDestination(Phase.Draft, Command.Retry, out var target) || target != default ||
+                        Graph.TryGetDestination((Phase)42, Command.@new, out _) ||
+                        Graph.TryGetDestination(Phase.Done, (Command)99, out _) ||
+                        Graph.CanTransition(Phase.Draft, Phase.Done)) return false;
+                    try { Graph.GetDestination(Phase.Queued, Command.Other); return false; }
+                    catch (TriggerRejectedException ex) when (ex.State is Phase.Queued && ex.Trigger == "Other"
+                        && ex.Rejection == TriggerRejection.NotPermitted) { }
+                    var type = typeof(Graph);
+                    return type.IsAbstract && type.IsSealed && type.GetConstructors().Length == 0
+                        && type.GetEvents().Length == 0 && type.GetProperty("State") is null
+                        && type.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static
+                            | System.Reflection.BindingFlags.DeclaredOnly).Length == 5;
+                }
+            }
+            """);
+        await Assert.That(run()).IsTrue();
+    }
+
+    [Test]
+    public async Task GraphsExpandDestinationsInOrderAndOnlyReserveEmittedNames()
+    {
+        var run = await Compile<Func<bool>>("""
+            public enum P { A, B, C }
+            [TransitionGraph<P>(GenerateTransitionMetadata = true)]
+            [TransitionFrom(P.A, P.B, P.C)]
+            [TransitionTo(P.A, P.C)]
+            public static partial class Pairs;
+
+            [TransitionGraph<P, P>]
+            [TransitionOn(P.B, P.C, P.A)]
+            public static partial class Commands { public static void Fire() {} }
+
+            public static class Scenario
+            {
+                public static bool Run() =>
+                    Pairs.Transitions.Count == 3 && Pairs.Transitions[0] == new TransitionEdge<P>(P.A, P.B)
+                    && Pairs.Transitions[1] == new TransitionEdge<P>(P.A, P.C)
+                    && Pairs.CanTransition(P.C, P.A) && !Pairs.CanTransition(P.B, P.A)
+                    && !Pairs.CanTransition(P.A, P.A) && Pairs.CanTransition(P.A, P.C)
+                    && Commands.GetDestination(P.A, P.B) == P.C
+                    && typeof(Commands).GetProperty("Transitions") is null;
+            }
+            """);
+        await Assert.That(run()).IsTrue();
+    }
+
+    [Test]
     public async Task GraphGeneratesOnlyStaticValidationAndOptionalEdges()
     {
         var run = await Compile<Func<bool>>("""
@@ -235,6 +306,9 @@ public partial class StateMachineGeneratorTests
         const string validate = "[StateMachine<P>(GenerateTransitionValidation = true)] public sealed partial class M";
         const string normal = "[StateMachine<P>] public sealed partial class M";
         const string graph = "[TransitionGraph<P>] [TransitionTo(P.B, P.A)]";
+        const string commands = "[TransitionGraph<P, C>]";
+        const string route = "[TransitionOn(C.Submit, P.B, P.A)]";
+        const string empty = "public static partial class M;";
         const string guard = "[TransitionTo(P.B, P.A, Guard = nameof(Ok))] public partial void Submit();";
         var cases = new (string Declaration, string Message)[]
         {
@@ -252,6 +326,24 @@ public partial class StateMachineGeneratorTests
             (validate + "{" + submit + "public int EnsureTransition; }", "EnsureTransition"),
             (validate + "{ [TransitionTo(P.B,P.A)][TransitionOtherwiseTo(P.A,P.A)] public partial ValueTask SubmitAsync();" +
                 " private bool CanSubmit() => true; }", "fallback"),
+            (commands + empty, "TransitionOn"),
+            (commands + "[TransitionTo(P.B,P.A)]" + empty, "TransitionOn"),
+            (commands + "[TransitionFrom(P.A,P.B)]" + empty, "TransitionOn"),
+            (commands + "[TransitionOn(P.A,P.B,P.A)]" + empty, "command"),
+            (commands + "[TransitionOn((C)42,P.B,P.A)]" + empty, "command"),
+            (commands + "[TransitionOn(C.Submit,P.B)]" + empty, "source"),
+            (commands + "[TransitionOn(C.Submit,P.B,C.Submit)]" + empty, "source"),
+            (commands + "[TransitionOn(C.Submit,C.Submit,P.A)]" + empty, "target"),
+            (commands + route + "[TransitionOn(C.Alias,P.A,P.A)]" + empty, "repeat"),
+            (commands + route + route + empty, "repeat"),
+            (commands + route + "public static partial class M { public static int GetDestination; }", "GetDestination"),
+            (commands + graph + empty, "exactly one"),
+            (graph + route + empty, "TransitionOn"),
+            (graph + "[TransitionFrom(P.A,P.B)]" + empty, "repeat"),
+            (graph + "[TransitionFrom(P.B)]" + empty, "target"),
+            (graph + "[TransitionFrom(C.Submit,P.A)]" + empty, "source"),
+            (graph + "[TransitionFrom(P.B,C.Submit)]" + empty, "target"),
+            (route + typed + "{" + submit + "}", "TransitionGraph"),
             (graph + "public sealed partial class M;", "static"),
             (graph + "[TransitionTo(P.B,P.A)] public static partial class M;", "repeat"),
             (graph + "[TransitionTo(P.A,P.B,Guard = \"Ok\")] public static partial class M;", "guards"),

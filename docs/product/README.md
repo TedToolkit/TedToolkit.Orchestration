@@ -4,12 +4,14 @@ Status: Approved. Owner: library maintainers. The Pipeline direction was approve
 
 TedToolkit.Orchestration provides compile-time-generated, strongly typed orchestration for .NET developers whose pipeline topology or enum-state routes are known when the application is compiled. It replaces repeated coordination code with generated executors and machines while keeping runtime control flow, ownership, and cost close to equivalent handwritten code.
 
+**Move work the compiler can resolve out of both the caller and the runtime.** Callers declare each rule once. The compiler checks it and emits direct operations for the requested capabilities. The application keeps control of business decisions, persistence, concurrency and side effects.
+
 ## Products and target consumers
 
 | Product | Target consumer | Situation |
 | --- | --- | --- |
 | Pipeline | A .NET library or application author coordinating typed in-process operations | Steps, dependencies, independent branches, DI inputs, retry, timeout, cancellation, and result collection are static but otherwise require repeated handwritten plumbing |
-| StateMachine | A .NET domain or application author modeling an enum-backed lifecycle | States, triggers, guarded routes, lifecycle callbacks, and transition observation are static and benefit from generated APIs and compiler diagnostics |
+| StateMachine | A .NET domain or application author modeling an enum-backed lifecycle | The application needs to validate a snapshot, look up a command destination, or execute guarded transitions with lifecycle callbacks and observation |
 
 Both products assume consumers can recompile with the bundled analyzer/source generator. They are intended for application and library code, not for orchestration definitions supplied dynamically by operators or external data.
 
@@ -67,8 +69,10 @@ The product direction is successful when:
 - Treat generated public APIs, diagnostics, runtime contracts, and analyzer packaging as one compatibility surface.
 - Compare equivalent semantics before making a performance claim; separate construction, synchronous, completed-task, suspended-task, branch, policy, lifecycle, and result-collection costs.
 
-Pipeline's governing technical defaults are recorded in [design principles](../principles/README.md); the StateMachine architecture applies their compile-time and ownership direction as precedent. Current semantics live in the [Pipeline architecture](../architecture/pipeline-system.md), [named executor design](../architecture/named-executors.md), and [StateMachine architecture](../architecture/state-machine-system.md).
+The [design principles](../principles/README.md) describe how these constraints apply to both products. Current semantics live in the [Pipeline architecture](../architecture/pipeline-system.md), [named executor design](../architecture/named-executors.md), and [StateMachine architecture](../architecture/state-machine-system.md).
 
 ## Review triggers
+
+For each proposed capability, identify the repeated caller code it removes, the facts available at compilation and the work left at runtime. Prefer one validated route model with multiple projections. Keep application-specific policy in the caller. A shorter declaration alone does not justify a second execution model.
 
 Revisit this intent if consumers require dynamic topology, durable/distributed execution, streaming/backpressure, framework-owned scopes or concurrency, hierarchical/parallel state semantics, binary compatibility without recompilation, independently versioned analyzers, or a target audience beyond static in-process .NET orchestration.

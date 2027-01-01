@@ -1,6 +1,13 @@
 # Design principles
 
-Scope: the runtime package, generated public surface and bundled analyzer. Owner: library maintainers. These principles follow the [approved product intent](../product/README.md), confirmed by the user on 2026-09-04. Compiler safety rules take precedence.
+These principles apply to the Pipeline and StateMachine runtime packages, their generated APIs and their bundled analyzers. Library maintainers own the [product intent](../product/README.md). Compiler safety rules take precedence.
+
+## Applying the principles to StateMachine
+
+- **P1, P2 and P8**. Resolve enum values, route conflicts and method bindings once. Generate direct checks for static graphs. Only executable machines need instance dispatch. Emit route metadata only on request.
+- **P3 and P4**. Keep state identity and results as typed values. A reader should be able to trace each generated comparison or call to a declaration.
+- **P5 and P6**. Reject invalid declarations at compilation. Compare equivalent operations when measuring performance, including guard, event and callback costs where applicable.
+- **P7**. Callers own synchronization, persistence and side effects. Pipeline scheduling, retries, dependency injection and cleanup rules apply only to Pipeline.
 
 ## P1 - Move abstraction costs to compilation
 

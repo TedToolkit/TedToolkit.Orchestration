@@ -1,5 +1,5 @@
 namespace TedToolkit.Orchestration.Pipeline.Attributes;
 
-/// <summary>Marks a static method as a leaf Step declaration.</summary>
+/// <summary>Makes a static method available as a step in a graph. The executor supplies its cancellation token.</summary>
 [AttributeUsage(AttributeTargets.Method, AllowMultiple = false, Inherited = false)]
 public sealed class StepAttribute : Attribute;

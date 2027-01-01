@@ -11,6 +11,8 @@ namespace TedToolkit.Orchestration.StateMachine.Analyzer;
 public sealed partial class StateMachineGenerator
 {
     private const string TransitionAttributeName = "TedToolkit.Orchestration.StateMachine.TransitionToAttribute";
+    private const string FromAttributeName = RuntimeNamespace + ".TransitionFromAttribute";
+    private const string OnAttributeName = RuntimeNamespace + ".TransitionOnAttribute";
     private const string WhenAttributeName = RuntimeNamespace + ".TransitionWhenAttribute";
     private const string OtherwiseAttributeName = "TedToolkit.Orchestration.StateMachine.TransitionOtherwiseToAttribute";
     private const string OnEntryAttributeName = "TedToolkit.Orchestration.StateMachine.OnEntryAttribute";
@@ -38,7 +40,7 @@ public sealed partial class StateMachineGenerator
 
         var attribute = attributes[0];
         var type = attribute.AttributeClass!;
-        var graph = type.MetadataName == "TransitionGraphAttribute`1";
+        var graph = type.Name == "TransitionGraphAttribute";
         if (machine.TypeKind != TypeKind.Class || machine.IsFileLocal || machine.ContainingType is not null ||
             machine.Arity != 0 || (graph ? !machine.IsStatic : machine.IsStatic || machine.IsAbstract || !machine.IsSealed))
             return Fail(graph ? "use a static, non-generic, top-level partial class for a transition graph"
@@ -57,23 +59,26 @@ public sealed partial class StateMachineGenerator
         bool Enabled(string name) => attribute.NamedArguments.Any(pair => pair.Key == name && pair.Value.Value is true);
         var metadata = Enabled("GenerateTransitionMetadata");
         var validation = graph || Enabled("GenerateTransitionValidation");
-        var classRoutes = machine.GetAttributes().Where(item => item.AttributeClass?.ToDisplayString() == TransitionAttributeName).ToArray();
+        var classRoutes = machine.GetAttributes().Where(item =>
+            item.AttributeClass?.ToDisplayString() is TransitionAttributeName or FromAttributeName or OnAttributeName).ToArray();
         if (graph)
         {
             if (classRoutes.Length == 0)
-                return Fail("declare at least one class-level TransitionTo on a transition graph", out error);
+                return Fail(triggerType is null ? "declare at least one TransitionTo or TransitionFrom on a transition graph"
+                    : "declare at least one TransitionOn on a typed transition graph", out error);
             if (machine.GetMembers().OfType<IMethodSymbol>().SelectMany(method => method.GetAttributes()).Any(item =>
                 item.AttributeClass?.ToDisplayString() is TransitionAttributeName or WhenAttributeName or OtherwiseAttributeName or
                     OnEntryAttributeName or OnEntryFromAttributeName or OnExitAttributeName))
                 return Fail("a transition graph cannot declare trigger methods or lifecycle handlers", out error);
-            if (!TryReadRoutes(classRoutes, stateType, null, out var edges, out error)) return false;
-            if (edges.GroupBy(edge => (edge.Source, edge.Target)).Any(group => group.Count() > 1))
-                return Fail("a transition graph cannot repeat a source and destination pair", out error);
-            model = new MachineModel(machine, stateType, null, [], metadata, validation, null, edges);
+            if (!TryReadRoutes(classRoutes, stateType, null, triggerType, out var edges, out error)) return false;
+            if (edges.GroupBy(edge => (edge.Source, edge.Command ?? edge.Target)).Any(group => group.Count() > 1))
+                return Fail(triggerType is null ? "a transition graph cannot repeat a source and destination pair"
+                    : "a typed transition graph cannot repeat a source and command pair", out error);
+            model = new MachineModel(machine, stateType, null, [], metadata, validation, triggerType, edges);
             return ValidateMembers(model, out error);
         }
         if (classRoutes.Length != 0)
-            return Fail("class-level TransitionTo requires a TransitionGraph", out error);
+            return Fail("class-level routes require a TransitionGraph", out error);
 
         string? initialState = null;
         if (attribute.ConstructorArguments.Length == 1 &&
@@ -124,13 +129,15 @@ public sealed partial class StateMachineGenerator
                 return Fail("rename members that collide with CanTransition, EnsureTransition, GetDestination or TryGetDestination", out error);
         }
 
-        if (!model.IsGraph)
+        if (model.IsGraph)
         {
-            foreach (var reservedName in ReservedMemberNames)
-                if (Conflicts(reservedName))
-                    return Fail($"rename member '{reservedName}'; the generated state machine reserves that name", out error);
+            error = "";
+            return true;
         }
 
+        foreach (var reservedName in ReservedMemberNames)
+            if (Conflicts(reservedName))
+                return Fail($"rename member '{reservedName}'; the generated state machine reserves that name", out error);
         if (model.TriggerType is not null && (Conflicts(model.FireName) ||
             Conflicts("Try" + model.FireName) || Conflicts("Can" + model.FireName)))
             return Fail($"rename members that collide with {model.FireName}, Try{model.FireName} or Can{model.FireName}", out error);
@@ -153,6 +160,7 @@ public sealed partial class StateMachineGenerator
                 return Fail($"trigger '{trigger.Method.Name}' requires enum member '{type.Name}.{trigger.Stem}'", out error);
             if (!values.Add(value))
                 return Fail($"more than one trigger maps to the enum value of '{type.Name}.{trigger.Stem}'", out error);
+            foreach (var route in trigger.Routes) route.Command = trigger.Stem;
         }
 
         error = "";
@@ -178,7 +186,7 @@ public sealed partial class StateMachineGenerator
         if (method.Parameters.Any(parameter => parameter.HasExplicitDefaultValue && !IsCancellationToken(parameter.Type)))
             return Fail($"trigger '{method.Name}' only supports a default value on its final CancellationToken", out error);
 
-        if (!TryReadRoutes(attributes, stateType, method, out var routes, out error)) return false;
+        if (!TryReadRoutes(attributes, stateType, method, null, out var routes, out error)) return false;
         var stem = method.Name.EndsWith("Async", StringComparison.Ordinal) ? method.Name.Substring(0, method.Name.Length - 5) : method.Name;
         CallbackModel? convention = null;
         var conventionName = "Can" + stem;
@@ -227,7 +235,7 @@ public sealed partial class StateMachineGenerator
     }
 
     private static bool TryReadRoutes(AttributeData[] attributes, INamedTypeSymbol stateType, IMethodSymbol? trigger,
-        out List<RouteModel> routes, out string error)
+        INamedTypeSymbol? graphCommand, out List<RouteModel> routes, out string error)
     {
         var owner = trigger is null ? "transition graph" : $"trigger '{trigger.Name}'";
         error = "";
@@ -237,8 +245,21 @@ public sealed partial class StateMachineGenerator
             var kind = attribute.AttributeClass?.ToDisplayString();
             var fallback = kind == OtherwiseAttributeName;
             var args = attribute.ConstructorArguments;
-            if (args.Length != (kind == WhenAttributeName ? 3 : 2) || !TryStateName(args[0], stateType, out var target))
-                return Fail($"{owner} has a target that is not a named {stateType.Name} member", out error);
+            string? command = null;
+            if (graphCommand is not null)
+            {
+                if (kind != OnAttributeName)
+                    return Fail("a typed transition graph accepts only TransitionOn routes", out error);
+                if (args.Length != 3 || !TryStateName(args[0], graphCommand, out command))
+                    return Fail($"{owner} requires a named {graphCommand.Name} command", out error);
+                args = args.RemoveAt(0);
+            }
+            else if (kind == OnAttributeName)
+                return Fail("TransitionOn requires a TransitionGraph<TState, TTrigger>", out error);
+
+            var reverse = kind == FromAttributeName;
+            if (args.Length != (kind == WhenAttributeName ? 3 : 2) || !TryStateName(args[0], stateType, out var anchor))
+                return Fail($"{owner} requires a named {stateType.Name} {(reverse ? "source" : "target")}", out error);
             if (kind == WhenAttributeName)
             {
                 if (!TryStateName(args[1], stateType, out var from))
@@ -248,20 +269,20 @@ public sealed partial class StateMachineGenerator
                     trigger.Parameters[0].Type is not INamedTypeSymbol { TypeKind: TypeKind.Enum } enumType ||
                     !TryStateName(args[2], enumType, out var value))
                     return Fail($"{owner} requires one enum parameter and a matching named TransitionWhen value", out error);
-                routes.Add(new RouteModel(from, target, null, false) { When = value });
+                routes.Add(new RouteModel(from, anchor, null, false) { When = value });
                 continue;
             }
-            var sources = args[1];
-            if (sources.Kind != TypedConstantKind.Array || sources.Values.IsDefaultOrEmpty)
-                return Fail($"{owner} must declare at least one source state", out error);
-            string? guardName = null;
-            if (!fallback)
-                guardName = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "Guard").Value.Value as string;
-            foreach (var source in sources.Values)
+            var states = args[1];
+            var role = reverse ? "target" : "source";
+            if (states.Kind != TypedConstantKind.Array || states.Values.IsDefaultOrEmpty)
+                return Fail($"{owner} must declare at least one {role} state", out error);
+            var guard = attribute.NamedArguments.FirstOrDefault(pair => pair.Key == "Guard").Value.Value as string;
+            foreach (var state in states.Values)
             {
-                if (!TryStateName(source, stateType, out var sourceName))
-                    return Fail($"{owner} has a source that is not a named {stateType.Name} member", out error);
-                routes.Add(new RouteModel(sourceName, target, guardName, fallback));
+                if (!TryStateName(state, stateType, out var name))
+                    return Fail($"{owner} requires a named {stateType.Name} {role}", out error);
+                routes.Add(reverse ? new RouteModel(anchor, name, null, false)
+                    : new RouteModel(name, anchor, guard, fallback) { Command = command });
             }
         }
 
@@ -519,6 +540,7 @@ public sealed partial class StateMachineGenerator
 
         internal string Source { get; }
         internal string Target { get; }
+        internal string? Command { get; set; }
         internal string? When { get; set; }
         internal string? GuardName { get; }
         internal bool IsFallback { get; }
