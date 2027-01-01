@@ -164,6 +164,17 @@ For each declared trigger the generator supplies:
 - `Can...Async`, which evaluates state and guards without running lifecycle callbacks;
 - constructors for an explicit initial state and, when specified in the attribute, the default state.
 
+### Inspect declared transitions
+
+Set `[StateMachine<DoorState>(DoorState.Closed, GenerateTransitionMetadata = true)]` on the example above to expose `DoorMachine.Transitions`. The generator emits a shared read-only list of `TransitionMetadata<DoorState>` with one entry per source and candidate, including fallback routes.
+
+```csharp
+foreach (var route in DoorMachine.Transitions)
+    Console.WriteLine($"{route.Source} --{route.Trigger}--> {route.Destination}");
+```
+
+`Trigger` includes the method's exact name (such as `OpenAsync`). `Guard` names the resolved explicit or convention guard, or is null. `IsFallback` identifies an otherwise route. Reading the list runs no user guards or lifecycle callbacks. Use `Can...Async` to check availability for a particular invocation. Metadata is disabled by default, so existing machines can still declare their own `Transitions` member.
+
 Multiple guarded routes may use synchronous, `Task<bool>`, or `ValueTask<bool>` guards. `OnExit`, `OnEntry`, and `OnEntryFrom` callbacks may return `void`, `Task`, or `ValueTask`. The generated order is guard selection → exit → state commit → `Transitioned` → entry → trigger-specific entry → `TransitionCompleted`.
 
 StateMachine is intentionally not a concurrency controller. It rejects same-instance trigger reentry from guards, callbacks, and event handlers, but callers still own synchronization when sharing an instance across concurrent operations. Read the [StateMachine architecture](docs/architecture/state-machine-system.md) for rejection, failure, lifecycle, and ownership semantics.

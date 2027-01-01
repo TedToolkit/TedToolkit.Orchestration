@@ -40,6 +40,7 @@ public sealed partial class StateMachineGenerator
             builder.AppendLine("    {");
             builder.AppendLine("    }");
         }
+        if (model.GenerateMetadata) EmitMetadata(builder, model);
         foreach (var trigger in model.Triggers)
         {
             builder.AppendLine();
@@ -47,6 +48,29 @@ public sealed partial class StateMachineGenerator
         }
         builder.AppendLine("}");
         return builder.ToString();
+    }
+
+    private static void EmitMetadata(StringBuilder builder, MachineModel model)
+    {
+        var type = "global::TedToolkit.Orchestration.StateMachine.TransitionMetadata<" +
+            model.StateType.ToDisplayString(TypeFormat) + ">";
+        builder.AppendLine();
+        builder.AppendLine("    /// <summary>Gets all declared routes, including guarded and fallback candidates.</summary>");
+        builder.Append("    public static global::System.Collections.Generic.IReadOnlyList<").Append(type)
+            .AppendLine("> Transitions { get; } =");
+        builder.Append("        global::System.Array.AsReadOnly(new ").Append(type).AppendLine("[]");
+        builder.AppendLine("        {");
+        foreach (var trigger in model.Triggers)
+        {
+            foreach (var route in trigger.Routes)
+            {
+                builder.Append("            new(").Append(route.Source).Append(", nameof(")
+                    .Append(Identifier(trigger.Method.Name)).Append("), ").Append(route.Target).Append(", ")
+                    .Append(route.Guard is null ? "null" : "nameof(" + Identifier(route.Guard.Method.Name) + ")")
+                    .Append(route.IsFallback ? ", true)," : ", false),").AppendLine();
+            }
+        }
+        builder.AppendLine("        });");
     }
 
     private static void EmitTrigger(StringBuilder builder, MachineModel model, TriggerModel trigger)

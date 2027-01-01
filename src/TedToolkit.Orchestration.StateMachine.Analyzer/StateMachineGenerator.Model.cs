@@ -66,6 +66,10 @@ public sealed partial class StateMachineGenerator
         if (initialState is not null && machine.InstanceConstructors.Any(constructor =>
                 !constructor.IsImplicitlyDeclared && constructor.Parameters.Length == 0))
             return Fail("remove the parameterless constructor; the generator supplies it when the StateMachine attribute declares an initial state", out error);
+        var generateMetadata = machineAttribute.NamedArguments.Any(pair =>
+            pair.Key == "GenerateTransitionMetadata" && pair.Value.Value is true);
+        if (generateMetadata && (machine.Name == "Transitions" || machine.GetMembers("Transitions").Length != 0))
+            return Fail("the generated transition metadata reserves the name 'Transitions'", out error);
         foreach (var reservedName in ReservedMemberNames)
             if (machine.GetMembers(reservedName).Length != 0)
                 return Fail($"rename member '{reservedName}'; the generated state machine reserves that name", out error);
@@ -88,7 +92,7 @@ public sealed partial class StateMachineGenerator
             return Fail("declare at least one partial trigger with TransitionTo", out error);
         if (!TryApplyLifecycle(machine, stateType, triggers, out error)) return false;
 
-        model = new MachineModel(machine, stateType, initialState, triggers);
+        model = new MachineModel(machine, stateType, initialState, triggers, generateMetadata);
         return true;
     }
 
@@ -383,8 +387,9 @@ public sealed partial class StateMachineGenerator
     private sealed class MachineModel
     {
         internal MachineModel(INamedTypeSymbol machine, INamedTypeSymbol stateType, string? initialState,
-            IReadOnlyList<TriggerModel> triggers)
+            IReadOnlyList<TriggerModel> triggers, bool generateMetadata)
         {
+            GenerateMetadata = generateMetadata;
             Machine = machine;
             StateType = stateType;
             InitialState = initialState;
@@ -394,6 +399,7 @@ public sealed partial class StateMachineGenerator
         internal INamedTypeSymbol Machine { get; }
         internal INamedTypeSymbol StateType { get; }
         internal string? InitialState { get; }
+        internal bool GenerateMetadata { get; }
         internal IReadOnlyList<TriggerModel> Triggers { get; }
     }
 
